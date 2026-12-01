@@ -1,25 +1,26 @@
-﻿Imports MySql.Data.MySqlClient
+Imports MySql.Data.MySqlClient
 Imports System.Data
 
 Public Class ProductManager
 
     Private Shared itemPlacementColumnEnsured As Boolean = False
 
+    Public Shared Sub ResetSchemaCache()
+        itemPlacementColumnEnsured = False
+    End Sub
+
     Private Shared Sub EnsureItemPlacementColumn(conn As MySqlConnection)
         If itemPlacementColumnEnsured Then Return
         Try
-            Using cmd As New MySqlCommand("ALTER TABLE product ADD COLUMN IF NOT EXISTS item_placement VARCHAR(100) DEFAULT 'Unassigned' AFTER CPR_number;", conn)
+            If ColumnExists(conn, "product", "item_placement") Then
+                itemPlacementColumnEnsured = True
+                Return
+            End If
+            Using cmd As New MySqlCommand("ALTER TABLE product ADD COLUMN item_placement VARCHAR(100) DEFAULT 'Unassigned' AFTER CPR_number;", conn)
                 cmd.ExecuteNonQuery()
             End Using
             itemPlacementColumnEnsured = True
         Catch
-            Try
-                Using cmd As New MySqlCommand("ALTER TABLE product ADD COLUMN item_placement VARCHAR(100) DEFAULT 'Unassigned' AFTER CPR_number;", conn)
-                    cmd.ExecuteNonQuery()
-                End Using
-            Catch
-                ' Column already exists
-            End Try
             itemPlacementColumnEnsured = True
         End Try
     End Sub
@@ -70,8 +71,8 @@ Public Class ProductManager
                                   "p.generic_name AS 'Generic Name', " &
                                   "p.CPR_number AS 'CPR Number', " &
                                   "p.quantity_per_box AS 'Qty/Box', " &
-                                  "COALESCE((SELECT SUM(pb.quantity_remaining) FROM inventory_batch pb WHERE pb.product_ID = p.product_ID), 0) AS 'Stock Quantity', " &
-                                  "(SELECT MIN(pb.expiry_date) FROM inventory_batch pb WHERE pb.product_ID = p.product_ID AND pb.quantity_remaining > 0) AS 'Expiry Date', " &
+                                  "COALESCE(ib.total_stock, 0) AS 'Stock Quantity', " &
+                                  "ib.earliest_expiry AS 'Expiry Date', " &
                                   "p.reorder_point AS 'Reorder Point', " &
                                   "p.retail_price AS 'Retail Price', " &
                                   "p.wholesale_price_per_box AS 'Wholesale Price', " &
@@ -84,7 +85,14 @@ Public Class ProductManager
                                   "FROM product p " &
                                   "INNER JOIN product_category c ON p.category_ID = c.category_ID " &
                                   "LEFT JOIN product_category parent ON c.parent_category_id = parent.category_ID " &
-                                  "INNER JOIN supplier s ON p.supplier_ID = s.supplier_ID"
+                                  "INNER JOIN supplier s ON p.supplier_ID = s.supplier_ID " &
+                                  "LEFT JOIN ( " &
+                                  "    SELECT product_ID, " &
+                                  "           SUM(quantity_remaining) AS total_stock, " &
+                                  "           MIN(CASE WHEN quantity_remaining > 0 THEN expiry_date END) AS earliest_expiry " &
+                                  "    FROM inventory_batch " &
+                                  "    GROUP BY product_ID " &
+                                  ") ib ON ib.product_ID = p.product_ID"
 
                 Dim conditions As New List(Of String)
                 If Not includeInactive Then conditions.Add("p.is_active = 1")
@@ -102,9 +110,51 @@ Public Class ProductManager
                 End Using
             End Using
         Catch ex As Exception
+            If LiveSyncService.SuppressErrorDialogs Then
+                Throw
+            End If
             MsgBox("Failed to load inventory: " & ex.Message, MsgBoxStyle.Critical, "Read Error")
         End Try
         Return dt
+    End Function
+
+    Public Function GetDashboardInventoryMetrics(nearExpiryDays As Integer) As DashboardInventoryMetrics
+        Dim metrics As New DashboardInventoryMetrics()
+        Dim safeDays = Math.Max(1, nearExpiryDays)
+
+        Using conn = GetConnection()
+            conn.Open()
+            Const query As String =
+                "SELECT " &
+                "    COUNT(*) AS total_products, " &
+                "    COALESCE(SUM(CASE WHEN COALESCE(ib.total_stock, 0) <= COALESCE(p.reorder_point, 0) THEN 1 ELSE 0 END), 0) AS low_stock_count, " &
+                "    COALESCE(SUM(CASE WHEN ib.earliest_expiry IS NOT NULL AND ib.earliest_expiry <= CURDATE() THEN 1 ELSE 0 END), 0) AS expired_count, " &
+                "    COALESCE(SUM(CASE WHEN ib.earliest_expiry IS NOT NULL AND ib.earliest_expiry > CURDATE() AND ib.earliest_expiry <= DATE_ADD(CURDATE(), INTERVAL @nearDays DAY) THEN 1 ELSE 0 END), 0) AS near_expiry_count " &
+                "FROM product p " &
+                "INNER JOIN product_category c ON p.category_ID = c.category_ID " &
+                "INNER JOIN supplier s ON p.supplier_ID = s.supplier_ID " &
+                "LEFT JOIN ( " &
+                "    SELECT product_ID, " &
+                "           SUM(quantity_remaining) AS total_stock, " &
+                "           MIN(CASE WHEN quantity_remaining > 0 THEN expiry_date END) AS earliest_expiry " &
+                "    FROM inventory_batch " &
+                "    GROUP BY product_ID " &
+                ") ib ON ib.product_ID = p.product_ID"
+
+            Using cmd As New MySqlCommand(query, conn)
+                cmd.Parameters.AddWithValue("@nearDays", safeDays)
+                Using reader = cmd.ExecuteReader()
+                    If reader.Read() Then
+                        metrics.TotalProducts = If(reader.IsDBNull(0), 0, Convert.ToInt32(reader.GetValue(0)))
+                        metrics.LowStockCount = If(reader.IsDBNull(1), 0, Convert.ToInt32(reader.GetValue(1)))
+                        metrics.ExpiredCount = If(reader.IsDBNull(2), 0, Convert.ToInt32(reader.GetValue(2)))
+                        metrics.NearExpiryCount = If(reader.IsDBNull(3), 0, Convert.ToInt32(reader.GetValue(3)))
+                    End If
+                End Using
+            End Using
+        End Using
+
+        Return metrics
     End Function
 
     Public Function GetStaffInventorySummary(productId As Integer, nearExpiryDays As Integer) As DataTable
@@ -207,49 +257,61 @@ Public Class ProductManager
         If quantityAdded < 1 Then Throw New ArgumentOutOfRangeException(NameOf(quantityAdded), "Restock quantity must be at least 1.")
         If expiryDate.Date <= Date.Today Then Throw New ArgumentException("Expiry date must be in the future.", NameOf(expiryDate))
 
-        Using conn = GetConnection()
-            conn.Open()
-            EnsureItemPlacementColumn(conn)
-            Using tx = conn.BeginTransaction()
-                Try
-                    Const insertBatch = "INSERT INTO inventory_batch (product_ID, batch_no, expiry_date, quantity_received, quantity_remaining, date_received, supplier_ID) " &
-                                        "VALUES (@productId, @batchNo, @expiryDate, @qty, @qty, CURDATE(), @supplierId)"
-                    Using cmd As New MySqlCommand(insertBatch, conn, tx)
-                        cmd.Parameters.AddWithValue("@productId", productId)
-                        cmd.Parameters.AddWithValue("@batchNo", batchNo.Trim().ToUpperInvariant())
-                        cmd.Parameters.AddWithValue("@expiryDate", expiryDate.Date)
-                        cmd.Parameters.AddWithValue("@qty", quantityAdded)
-                        cmd.Parameters.AddWithValue("@supplierId", If(supplierId.HasValue AndAlso supplierId.Value > 0, CType(supplierId.Value, Object), DBNull.Value))
-                        cmd.ExecuteNonQuery()
+        ExecuteWithRetry(
+            Sub()
+                Using conn = GetConnection()
+                    conn.Open()
+                    EnsureItemPlacementColumn(conn)
+                    Using tx = conn.BeginTransaction()
+                        Try
+                            ' Lock product row first to keep lock ordering consistent with SaveSale across devices.
+                            Using lockCmd As New MySqlCommand("SELECT product_ID FROM product WHERE product_ID = @productId FOR UPDATE", conn, tx)
+                                lockCmd.Parameters.AddWithValue("@productId", productId)
+                                Dim found = lockCmd.ExecuteScalar()
+                                If found Is Nothing OrElse Convert.IsDBNull(found) Then
+                                    Throw New InvalidOperationException("The selected product no longer exists.")
+                                End If
+                            End Using
+
+                            Const insertBatch = "INSERT INTO inventory_batch (product_ID, batch_no, expiry_date, quantity_received, quantity_remaining, date_received, supplier_ID) " &
+                                                "VALUES (@productId, @batchNo, @expiryDate, @qty, @qty, CURDATE(), @supplierId)"
+                            Using cmd As New MySqlCommand(insertBatch, conn, tx)
+                                cmd.Parameters.AddWithValue("@productId", productId)
+                                cmd.Parameters.AddWithValue("@batchNo", batchNo.Trim().ToUpperInvariant())
+                                cmd.Parameters.AddWithValue("@expiryDate", expiryDate.Date)
+                                cmd.Parameters.AddWithValue("@qty", quantityAdded)
+                                cmd.Parameters.AddWithValue("@supplierId", If(supplierId.HasValue AndAlso supplierId.Value > 0, CType(supplierId.Value, Object), DBNull.Value))
+                                cmd.ExecuteNonQuery()
+                            End Using
+
+                            Const syncStock = "UPDATE product SET stock_quantity = " &
+                                              "(SELECT COALESCE(SUM(quantity_remaining), 0) FROM inventory_batch WHERE product_ID = @productId) " &
+                                              "WHERE product_ID = @productId"
+                            Using cmd As New MySqlCommand(syncStock, conn, tx)
+                                cmd.Parameters.AddWithValue("@productId", productId)
+                                cmd.ExecuteNonQuery()
+                            End Using
+
+                            If itemPlacement IsNot Nothing Then
+                                Const updatePlacement = "UPDATE product SET item_placement = @placement WHERE product_ID = @productId"
+                                Using cmd As New MySqlCommand(updatePlacement, conn, tx)
+                                    cmd.Parameters.AddWithValue("@placement", If(String.IsNullOrWhiteSpace(itemPlacement), "Unassigned", itemPlacement.Trim()))
+                                    cmd.Parameters.AddWithValue("@productId", productId)
+                                    cmd.ExecuteNonQuery()
+                                End Using
+                            End If
+
+                            tx.Commit()
+                        Catch
+                            Try
+                                tx.Rollback()
+                            Catch
+                            End Try
+                            Throw
+                        End Try
                     End Using
-
-                    Const syncStock = "UPDATE product SET stock_quantity = " &
-                                      "(SELECT COALESCE(SUM(quantity_remaining), 0) FROM inventory_batch WHERE product_ID = @productId) " &
-                                      "WHERE product_ID = @productId"
-                    Using cmd As New MySqlCommand(syncStock, conn, tx)
-                        cmd.Parameters.AddWithValue("@productId", productId)
-                        cmd.ExecuteNonQuery()
-                    End Using
-
-                    If itemPlacement IsNot Nothing Then
-                        Const updatePlacement = "UPDATE product SET item_placement = @placement WHERE product_ID = @productId"
-                        Using cmd As New MySqlCommand(updatePlacement, conn, tx)
-                            cmd.Parameters.AddWithValue("@placement", If(String.IsNullOrWhiteSpace(itemPlacement), "Unassigned", itemPlacement.Trim()))
-                            cmd.Parameters.AddWithValue("@productId", productId)
-                            cmd.ExecuteNonQuery()
-                        End Using
-                    End If
-
-                    tx.Commit()
-                Catch
-                    Try
-                        tx.Rollback()
-                    Catch
-                    End Try
-                    Throw
-                End Try
-            End Using
-        End Using
+                End Using
+            End Sub)
     End Sub
 
     Public Sub UpdatePrices(productId As Integer, newRetailPrice As Decimal, newWholesalePrice As Decimal)
@@ -332,4 +394,11 @@ Public Class ProductManager
         End Using
     End Function
 
+End Class
+
+Public Class DashboardInventoryMetrics
+    Public Property TotalProducts As Integer
+    Public Property LowStockCount As Integer
+    Public Property ExpiredCount As Integer
+    Public Property NearExpiryCount As Integer
 End Class
