@@ -2673,12 +2673,12 @@ Public Class SuperAdmin
     End Sub
 
     Private Sub ShowSuperAdminPeriodReport(reportTitle As String,
-                                           pdfFolderName As String,
-                                           allowAddExpense As Boolean,
-                                           emptyHeading As String,
-                                           emptyMessage As String,
-                                           dataLoader As Func(Of DateTime, DateTime, DataTable),
-                                           summaryFormatter As Func(Of DataTable, String))
+                                       pdfFolderName As String,
+                                       allowAddExpense As Boolean,
+                                       emptyHeading As String,
+                                       emptyMessage As String,
+                                       dataLoader As Func(Of DateTime, DateTime, DataTable),
+                                       summaryFormatter As Func(Of DataTable, String))
         EnsureSuperAdminDynamicReportPanel()
         Dim darkGreenColor = Color.FromArgb(20, 100, 60)
         Dim activeGreenColor = Color.FromArgb(25, 120, 75)
@@ -2755,15 +2755,153 @@ Public Class SuperAdmin
             End Sub
 
         If allowAddExpense Then
-            Dim addExpenseBtn As New Button With {.Text = "+  Add Expense", .Size = New Size(150, 40), .Anchor = AnchorStyles.Top Or AnchorStyles.Right, .BackColor = darkGreenColor, .ForeColor = Color.White, .FlatStyle = FlatStyle.Flat, .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .Cursor = Cursors.Hand}
+            Dim addExpenseBtn As New Button With {
+                .Text = "+  Add Expense",
+                .Size = New Size(150, 40),
+                .Anchor = AnchorStyles.Top Or AnchorStyles.Right,
+                .BackColor = darkGreenColor,
+                .ForeColor = Color.White,
+                .FlatStyle = FlatStyle.Flat,
+                .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+                .Cursor = Cursors.Hand,
+                .UseVisualStyleBackColor = False
+            }
             addExpenseBtn.FlatAppearance.BorderSize = 0
+            addExpenseBtn.FlatAppearance.MouseOverBackColor = Color.Transparent
+            addExpenseBtn.FlatAppearance.MouseDownBackColor = Color.Transparent
             addExpenseBtn.Location = New Point(header.ClientSize.Width - addExpenseBtn.Width - 18, 18)
+
+            Try
+                Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+                If btnProp IsNot Nothing Then btnProp.SetValue(addExpenseBtn, True, Nothing)
+            Catch
+            End Try
+
+            Dim buildExpenseBtnPath As Func(Of RectangleF, Single, System.Drawing.Drawing2D.GraphicsPath) =
+                Function(rect As RectangleF, radius As Single) As System.Drawing.Drawing2D.GraphicsPath
+                    Dim p As New System.Drawing.Drawing2D.GraphicsPath()
+                    Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+                    Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+                    Dim d As Single = r * 2.0F
+                    If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+                        p.AddRectangle(rect)
+                        p.CloseFigure()
+                        Return p
+                    End If
+                    p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+                    p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+                    p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+                    p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+                    p.CloseFigure()
+                    Return p
+                End Function
+
+            Dim expenseBtnRadius As Single = 10.0F
+            Dim expenseBtnHovered As Boolean = False
+            Dim expenseBtnPressed As Boolean = False
+
+            Dim syncExpenseBtnRegion As Action =
+                Sub()
+                    If addExpenseBtn.Width <= 1 OrElse addExpenseBtn.Height <= 1 Then Exit Sub
+                    Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(addExpenseBtn.Width), CSng(addExpenseBtn.Height))
+                    Using path As System.Drawing.Drawing2D.GraphicsPath = buildExpenseBtnPath(clipRect, expenseBtnRadius + 1.5F)
+                        Dim oldRegion = addExpenseBtn.Region
+                        addExpenseBtn.Region = New Region(path)
+                        If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                    End Using
+                End Sub
+
+            syncExpenseBtnRegion()
+
+            AddHandler addExpenseBtn.HandleCreated,
+                Sub(s, e)
+                    syncExpenseBtnRegion()
+                    addExpenseBtn.Invalidate()
+                End Sub
+
+            AddHandler addExpenseBtn.Resize,
+                Sub(s, e)
+                    syncExpenseBtnRegion()
+                    addExpenseBtn.Invalidate()
+                End Sub
+
+            AddHandler addExpenseBtn.MouseEnter,
+                Sub(s, e)
+                    expenseBtnHovered = True
+                    addExpenseBtn.Invalidate()
+                End Sub
+
+            AddHandler addExpenseBtn.MouseLeave,
+                Sub(s, e)
+                    expenseBtnHovered = False
+                    expenseBtnPressed = False
+                    addExpenseBtn.Invalidate()
+                End Sub
+
+            AddHandler addExpenseBtn.MouseDown,
+                Sub(s, e)
+                    If e.Button = MouseButtons.Left Then
+                        expenseBtnPressed = True
+                        addExpenseBtn.Invalidate()
+                    End If
+                End Sub
+
+            AddHandler addExpenseBtn.MouseUp,
+                Sub(s, e)
+                    expenseBtnPressed = False
+                    addExpenseBtn.Invalidate()
+                End Sub
+
+            AddHandler addExpenseBtn.Paint,
+                Sub(s, e)
+                    If addExpenseBtn.ClientSize.Width <= 2 OrElse addExpenseBtn.ClientSize.Height <= 2 Then Exit Sub
+
+                    Dim g As Graphics = e.Graphics
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality
+                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic
+
+                    Dim hostBg As Color = Color.White
+                    If header IsNot Nothing AndAlso header.BackColor <> Color.Transparent Then
+                        hostBg = header.BackColor
+                    End If
+                    g.Clear(hostBg)
+
+                    Dim baseFill As Color = If(addExpenseBtn.BackColor <> Color.Transparent, addExpenseBtn.BackColor, darkGreenColor)
+                    Dim fillColor As Color
+                    If expenseBtnPressed Then
+                        fillColor = Color.FromArgb(16, 88, 54)
+                    ElseIf expenseBtnHovered Then
+                        fillColor = Color.FromArgb(24, 132, 82)
+                    Else
+                        fillColor = baseFill
+                    End If
+
+                    Dim drawRect As New RectangleF(1.5F, 1.5F, addExpenseBtn.ClientSize.Width - 3.0F, addExpenseBtn.ClientSize.Height - 3.0F)
+                    Dim safeRadius As Single = Math.Min(expenseBtnRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+
+                    Using fillPath As System.Drawing.Drawing2D.GraphicsPath = buildExpenseBtnPath(drawRect, safeRadius),
+                          brush As New SolidBrush(fillColor)
+                        g.FillPath(brush, fillPath)
+                    End Using
+
+                    Dim textColor As Color = If(addExpenseBtn.ForeColor <> Color.Transparent, addExpenseBtn.ForeColor, Color.White)
+                    TextRenderer.DrawText(
+                        g,
+                        addExpenseBtn.Text,
+                        addExpenseBtn.Font,
+                        Rectangle.Round(drawRect),
+                        textColor,
+                        TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+                    )
+                End Sub
+
             AddHandler header.Resize, Sub(s, e) addExpenseBtn.Left = header.ClientSize.Width - addExpenseBtn.Width - 18
             AddHandler addExpenseBtn.Click, Sub(s, e)
                                                 ShowSuperAdminAddExpenseModal()
                                                 loadRows()
                                             End Sub
-            ApplyDashboardRoundedCorners(addExpenseBtn, 8)
             header.Controls.Add(addExpenseBtn)
 
             Dim printBtn As New Button With {.Text = "▣  Print Report", .Size = New Size(150, 40), .Anchor = AnchorStyles.Top Or AnchorStyles.Right, .BackColor = activeGreenColor, .ForeColor = Color.White, .FlatStyle = FlatStyle.Flat, .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .Cursor = Cursors.Hand}
@@ -2822,11 +2960,161 @@ Public Class SuperAdmin
                 loadRows()
             End Sub
 
+
+        Dim buildPeriodBtnPath As Func(Of RectangleF, Single, Drawing2D.GraphicsPath) =
+    Function(rect As RectangleF, radius As Single) As Drawing2D.GraphicsPath
+        Dim p As New Drawing2D.GraphicsPath()
+        Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+        Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+        Dim d As Single = r * 2.0F
+        If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
+    End Function
+
+        Dim attachSmoothPeriodBtn As Action(Of Button, Single) =
+    Sub(targetBtn As Button, cornerRadius As Single)
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(targetBtn, True, Nothing)
+        Catch
+        End Try
+
+        Dim isHovered As Boolean = False
+        Dim isPressed As Boolean = False
+
+        Dim syncPeriodRegion As Action =
+            Sub()
+                If targetBtn.Width <= 1 OrElse targetBtn.Height <= 1 Then Return
+                Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(targetBtn.Width), CSng(targetBtn.Height))
+                Using path As Drawing2D.GraphicsPath = buildPeriodBtnPath(clipRect, cornerRadius + 1.5F)
+                    Dim oldRegion = targetBtn.Region
+                    targetBtn.Region = New Region(path)
+                    If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                End Using
+            End Sub
+
+        syncPeriodRegion()
+
+        AddHandler targetBtn.HandleCreated,
+            Sub(sender, e)
+                syncPeriodRegion()
+                targetBtn.Invalidate()
+            End Sub
+
+        AddHandler targetBtn.Resize,
+            Sub(sender, e)
+                syncPeriodRegion()
+                targetBtn.Invalidate()
+            End Sub
+
+        AddHandler targetBtn.MouseEnter,
+            Sub(sender, e)
+                isHovered = True
+                targetBtn.Invalidate()
+            End Sub
+
+        AddHandler targetBtn.MouseLeave,
+            Sub(sender, e)
+                isHovered = False
+                isPressed = False
+                targetBtn.Invalidate()
+            End Sub
+
+        AddHandler targetBtn.MouseDown,
+            Sub(sender, e)
+                If e.Button = MouseButtons.Left Then
+                    isPressed = True
+                    targetBtn.Invalidate()
+                End If
+            End Sub
+
+        AddHandler targetBtn.MouseUp,
+            Sub(sender, e)
+                isPressed = False
+                targetBtn.Invalidate()
+            End Sub
+
+        AddHandler targetBtn.Paint,
+            Sub(sender, e)
+                If targetBtn.ClientSize.Width <= 2 OrElse targetBtn.ClientSize.Height <= 2 Then Return
+
+                Dim g As Graphics = e.Graphics
+                g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias
+                g.PixelOffsetMode = Drawing2D.PixelOffsetMode.HighQuality
+                g.CompositingQuality = Drawing2D.CompositingQuality.HighQuality
+                g.InterpolationMode = Drawing2D.InterpolationMode.HighQualityBicubic
+
+                Dim hostBg As Color = Color.White
+                If targetBtn.Parent IsNot Nothing AndAlso targetBtn.Parent.BackColor <> Color.Transparent Then
+                    hostBg = targetBtn.Parent.BackColor
+                End If
+                g.Clear(hostBg)
+
+                Dim isActive As Boolean = (targetBtn.ForeColor = Color.White) OrElse (targetBtn.BackColor = darkGreenColor)
+                Dim fillColor As Color
+                Dim textColor As Color
+
+                If isActive Then
+                    fillColor = If(isPressed OrElse isHovered, Color.FromArgb(24, 132, 82), darkGreenColor)
+                    textColor = Color.White
+                Else
+                    If isPressed Then
+                        fillColor = Color.FromArgb(215, 236, 224)
+                    ElseIf isHovered Then
+                        fillColor = Color.FromArgb(224, 241, 231)
+                    Else
+                        fillColor = Color.FromArgb(235, 246, 240)
+                    End If
+                    textColor = darkGreenColor
+                End If
+
+                Dim drawRect As New RectangleF(1.5F, 1.5F, targetBtn.ClientSize.Width - 3.0F, targetBtn.ClientSize.Height - 3.0F)
+                Dim safeRadius As Single = Math.Min(cornerRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+
+                Using fillPath As Drawing2D.GraphicsPath = buildPeriodBtnPath(drawRect, safeRadius),
+                      brush As New SolidBrush(fillColor)
+                    g.FillPath(brush, fillPath)
+                End Using
+
+                TextRenderer.DrawText(
+                    g,
+                    targetBtn.Text,
+                    targetBtn.Font,
+                    Rectangle.Round(drawRect),
+                    textColor,
+                    TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+                )
+            End Sub
+    End Sub
+
         Dim x = 76
         For Each opt In {"Daily", "Monthly", "Yearly"}
-            Dim btn As New Button With {.Text = opt, .Size = New Size(100, 38), .Location = New Point(x, 88), .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .FlatStyle = FlatStyle.Flat, .Cursor = Cursors.Hand, .Tag = opt}
+            Dim btn As New Button With {
+        .Text = opt,
+        .Size = New Size(100, 38),
+        .Location = New Point(x, 88),
+        .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+        .FlatStyle = FlatStyle.Flat,
+        .Cursor = Cursors.Hand,
+        .UseVisualStyleBackColor = False,
+        .Tag = opt
+    }
             btn.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 230)
-            btn.FlatAppearance.BorderSize = 1
+            btn.FlatAppearance.BorderSize = 0
+            btn.FlatAppearance.MouseOverBackColor = Color.Transparent
+            btn.FlatAppearance.MouseDownBackColor = Color.Transparent
+
+            attachSmoothPeriodBtn(btn, 12.0F)
+
             AddHandler btn.Click, Sub(s, e)
                                       currentPeriod = CStr(DirectCast(s, Button).Tag)
                                       For Each kvp In periodButtons
@@ -2834,6 +3122,7 @@ Public Class SuperAdmin
                                           kvp.Value.BackColor = If(active, darkGreenColor, Color.White)
                                           kvp.Value.ForeColor = If(active, Color.White, darkGreenColor)
                                           kvp.Value.FlatAppearance.BorderColor = If(active, darkGreenColor, Color.FromArgb(210, 220, 230))
+                                          kvp.Value.Invalidate()
                                       Next
                                       buildFilters()
                                   End Sub
@@ -2846,6 +3135,7 @@ Public Class SuperAdmin
             kvp.Value.BackColor = If(active, darkGreenColor, Color.White)
             kvp.Value.ForeColor = If(active, Color.White, darkGreenColor)
             kvp.Value.FlatAppearance.BorderColor = If(active, darkGreenColor, Color.FromArgb(210, 220, 230))
+            kvp.Value.Invalidate()
         Next
 
         Dim body As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 1, .BackColor = Color.FromArgb(245, 245, 245), .Margin = New Padding(0)}
@@ -2910,10 +3200,191 @@ Public Class SuperAdmin
 
             Dim footer As New Panel With {.Dock = DockStyle.Bottom, .Height = 62, .BackColor = Color.White}
             footer.Controls.Add(New Panel With {.Dock = DockStyle.Top, .Height = 1, .BackColor = Color.FromArgb(230, 236, 232)})
-            Dim actions As New FlowLayoutPanel With {.Dock = DockStyle.Fill, .FlowDirection = FlowDirection.RightToLeft, .WrapContents = False, .Padding = New Padding(0, 12, 20, 0)}
+            Dim actions As New FlowLayoutPanel With {.Dock = DockStyle.Fill, .FlowDirection = FlowDirection.RightToLeft, .WrapContents = False, .Padding = New Padding(0, 12, 20, 0), .BackColor = Color.White}
             Dim btnSave = CreateModalPrimaryButton("Save Expense", 130)
             Dim btnCancel = CreateModalSecondaryButton("Cancel", 92)
             btnCancel.DialogResult = DialogResult.Cancel
+
+            Dim buildModalActionPath As Func(Of RectangleF, Single, System.Drawing.Drawing2D.GraphicsPath) =
+    Function(rect As RectangleF, radius As Single) As System.Drawing.Drawing2D.GraphicsPath
+        Dim p As New System.Drawing.Drawing2D.GraphicsPath()
+        Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+        Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+        Dim d As Single = r * 2.0F
+        If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
+    End Function
+
+            Dim attachSmoothModalActionBtn As Action(Of Button, Boolean) =
+    Sub(targetBtn As Button, isPrimary As Boolean)
+        If targetBtn Is Nothing Then Return
+
+        targetBtn.FlatStyle = FlatStyle.Flat
+        targetBtn.UseVisualStyleBackColor = False
+        targetBtn.Cursor = Cursors.Hand
+        targetBtn.FlatAppearance.BorderSize = 0
+        targetBtn.FlatAppearance.MouseOverBackColor = Color.Transparent
+        targetBtn.FlatAppearance.MouseDownBackColor = Color.Transparent
+
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(targetBtn, True, Nothing)
+        Catch
+        End Try
+
+        Dim btnRadius As Single = 8.0F
+        Dim isHovered As Boolean = False
+        Dim isPressed As Boolean = False
+
+        Dim syncModalActionRegion As Action =
+            Sub()
+                If targetBtn.Width <= 1 OrElse targetBtn.Height <= 1 Then Exit Sub
+                Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(targetBtn.Width), CSng(targetBtn.Height))
+                Using path As System.Drawing.Drawing2D.GraphicsPath = buildModalActionPath(clipRect, btnRadius + 1.5F)
+                    Dim oldRegion = targetBtn.Region
+                    targetBtn.Region = New Region(path)
+                    If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                End Using
+            End Sub
+
+        syncModalActionRegion()
+
+        If targetBtn.AccessibleDescription <> "SmoothModalActionButton" Then
+            targetBtn.AccessibleDescription = "SmoothModalActionButton"
+
+            AddHandler targetBtn.HandleCreated,
+                Sub(s, ev)
+                    syncModalActionRegion()
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.Resize,
+                Sub(s, ev)
+                    syncModalActionRegion()
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.EnabledChanged,
+                Sub(s, ev)
+                    If Not targetBtn.Enabled Then
+                        isHovered = False
+                        isPressed = False
+                    End If
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.MouseEnter,
+                Sub(s, ev)
+                    If Not targetBtn.Enabled Then Exit Sub
+                    isHovered = True
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.MouseLeave,
+                Sub(s, ev)
+                    isHovered = False
+                    isPressed = False
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.MouseDown,
+                Sub(s, ev)
+                    If targetBtn.Enabled AndAlso ev.Button = MouseButtons.Left Then
+                        isPressed = True
+                        targetBtn.Invalidate()
+                    End If
+                End Sub
+
+            AddHandler targetBtn.MouseUp,
+                Sub(s, ev)
+                    isPressed = False
+                    targetBtn.Invalidate()
+                End Sub
+
+            AddHandler targetBtn.Paint,
+                Sub(s, ev)
+                    If targetBtn.ClientSize.Width <= 2 OrElse targetBtn.ClientSize.Height <= 2 Then Exit Sub
+
+                    Dim g As Graphics = ev.Graphics
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality
+                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic
+
+                    Dim hostBg As Color = If(actions.BackColor <> Color.Transparent, actions.BackColor, footer.BackColor)
+                    g.Clear(hostBg)
+
+                    Dim fillColor As Color
+                    Dim textColor As Color
+
+                    If isPrimary Then
+                        Dim baseGreen As Color = If(targetBtn.BackColor <> Color.Transparent, targetBtn.BackColor, Color.FromArgb(20, 100, 60))
+                        If Not targetBtn.Enabled Then
+                            fillColor = Color.FromArgb(
+                                Math.Min(255, (baseGreen.R + 255) \ 2),
+                                Math.Min(255, (baseGreen.G + 255) \ 2),
+                                Math.Min(255, (baseGreen.B + 255) \ 2)
+                            )
+                        ElseIf isPressed Then
+                            fillColor = Color.FromArgb(16, 88, 54)
+                        ElseIf isHovered Then
+                            fillColor = Color.FromArgb(24, 132, 82)
+                        Else
+                            fillColor = baseGreen
+                        End If
+                        textColor = If(targetBtn.ForeColor <> Color.Transparent, targetBtn.ForeColor, Color.White)
+                    Else
+                        Dim baseSec As Color = If(targetBtn.BackColor <> Color.Transparent, targetBtn.BackColor, Color.FromArgb(236, 240, 242))
+                        If Not targetBtn.Enabled Then
+                            fillColor = Color.FromArgb(
+                                Math.Min(255, (baseSec.R + 255) \ 2),
+                                Math.Min(255, (baseSec.G + 255) \ 2),
+                                Math.Min(255, (baseSec.B + 255) \ 2)
+                            )
+                        ElseIf isPressed Then
+                            fillColor = Color.FromArgb(216, 223, 226)
+                        ElseIf isHovered Then
+                            fillColor = Color.FromArgb(226, 231, 234)
+                        Else
+                            fillColor = baseSec
+                        End If
+                        textColor = If(targetBtn.ForeColor <> Color.Transparent, targetBtn.ForeColor, Color.FromArgb(50, 62, 68))
+                    End If
+
+                    Dim drawRect As New RectangleF(1.5F, 1.5F, targetBtn.ClientSize.Width - 3.0F, targetBtn.ClientSize.Height - 3.0F)
+                    Dim safeRadius As Single = Math.Min(btnRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+
+                    Using fillPath As System.Drawing.Drawing2D.GraphicsPath = buildModalActionPath(drawRect, safeRadius),
+                          brush As New SolidBrush(fillColor)
+                        g.FillPath(brush, fillPath)
+                    End Using
+
+                    TextRenderer.DrawText(
+                        g,
+                        targetBtn.Text,
+                        targetBtn.Font,
+                        Rectangle.Round(drawRect),
+                        textColor,
+                        TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+                    )
+                End Sub
+        End If
+
+        targetBtn.Invalidate()
+    End Sub
+
+            attachSmoothModalActionBtn(btnSave, True)
+            attachSmoothModalActionBtn(btnCancel, False)
+
             actions.Controls.Add(btnSave)
             actions.Controls.Add(btnCancel)
             footer.Controls.Add(actions)
@@ -2941,6 +3412,8 @@ Public Class SuperAdmin
             modal.CancelButton = btnCancel
 
             ThemedDialogStyler.Apply(modal)
+            btnSave.Invalidate()
+            btnCancel.Invalidate()
             If modal.ShowDialog(Me) = DialogResult.OK Then
                 LoadSalesDashboardStats()
             End If
@@ -4629,324 +5102,324 @@ Public Class SuperAdmin
         If isNew Then account = New AccountDetails With {.Role = "Staff", .IsActive = True}
 
         Using dialog As New Form With {.Text = If(isNew, "Add Employee", "Edit Employee"), .ClientSize = New Size(760, 760), .StartPosition = FormStartPosition.CenterParent, .FormBorderStyle = FormBorderStyle.None, .MaximizeBox = False, .MinimizeBox = False, .BackColor = Color.FromArgb(246, 248, 249), .Font = New Font("Segoe UI", 9.0F)}
-        Dim dialogHeader As New Panel With {.Dock = DockStyle.Top, .Height = 72, .BackColor = Color.White}
-        dialogHeader.Controls.Add(New Label With {.Text = If(isNew, "Add Employee", "Edit Employee"), .Font = New Font("Segoe UI", 16.0F, FontStyle.Bold), .ForeColor = Color.FromArgb(22, 99, 63), .AutoSize = True, .Location = New Point(22, 9)})
-        dialogHeader.Controls.Add(New Label With {.Text = If(isNew, "Enter personal, employment, and account credentials to register a new employee.", "Update personal, employment, and account details."), .Font = New Font("Segoe UI", 9.0F), .ForeColor = Color.FromArgb(95, 108, 119), .AutoSize = True, .Location = New Point(24, 40)})
-        Dim fields As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 0, .AutoScroll = True, .Padding = New Padding(22, 14, 22, 12), .BackColor = Color.FromArgb(246, 248, 249)}
-        fields.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50.0F))
-        fields.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50.0F))
-        Dim addDialogSection As Action(Of String, Integer) =
-            Sub(title, rowIndex)
-                While fields.RowCount <= rowIndex
-                    fields.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-                    fields.RowCount += 1
-                End While
-                Dim sectionLabel As New Label With {.Text = title, .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .ForeColor = Color.FromArgb(28, 117, 77), .AutoSize = True, .Margin = New Padding(0, 10, 0, 5), .Anchor = AnchorStyles.Left}
-                fields.Controls.Add(sectionLabel, 0, rowIndex)
-                fields.SetColumnSpan(sectionLabel, 2)
-            End Sub
-        Dim addDialogField As Action(Of String, Control, Integer, Integer, Integer) =
-            Sub(caption, inputControl, rowIndex, columnIndex, columnSpan)
-                While fields.RowCount <= rowIndex
-                    fields.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-                    fields.RowCount += 1
-                End While
-                Dim fieldPanel As New TableLayoutPanel With {.ColumnCount = 1, .RowCount = 2, .Dock = DockStyle.Fill, .Margin = New Padding(0, 2, 12, 5), .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink, .BackColor = Color.Transparent}
-                fieldPanel.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
-                fieldPanel.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-                fieldPanel.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-                fieldPanel.Controls.Add(New Label With {.Text = caption, .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.FromArgb(45, 55, 65), .Margin = If(String.IsNullOrWhiteSpace(caption), New Padding(0), New Padding(0, 0, 0, 4))}, 0, 0)
-                inputControl.Dock = DockStyle.Fill
-                inputControl.Margin = New Padding(0)
-                fieldPanel.Controls.Add(inputControl, 0, 1)
-                fields.Controls.Add(fieldPanel, columnIndex, rowIndex)
-                If columnSpan > 1 Then fields.SetColumnSpan(fieldPanel, columnSpan)
-            End Sub
+            Dim dialogHeader As New Panel With {.Dock = DockStyle.Top, .Height = 72, .BackColor = Color.White}
+            dialogHeader.Controls.Add(New Label With {.Text = If(isNew, "Add Employee", "Edit Employee"), .Font = New Font("Segoe UI", 16.0F, FontStyle.Bold), .ForeColor = Color.FromArgb(22, 99, 63), .AutoSize = True, .Location = New Point(22, 9)})
+            dialogHeader.Controls.Add(New Label With {.Text = If(isNew, "Enter personal, employment, and account credentials to register a new employee.", "Update personal, employment, and account details."), .Font = New Font("Segoe UI", 9.0F), .ForeColor = Color.FromArgb(95, 108, 119), .AutoSize = True, .Location = New Point(24, 40)})
+            Dim fields As New TableLayoutPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2, .RowCount = 0, .AutoScroll = True, .Padding = New Padding(22, 14, 22, 12), .BackColor = Color.FromArgb(246, 248, 249)}
+            fields.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50.0F))
+            fields.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50.0F))
+            Dim addDialogSection As Action(Of String, Integer) =
+                Sub(title, rowIndex)
+                    While fields.RowCount <= rowIndex
+                        fields.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+                        fields.RowCount += 1
+                    End While
+                    Dim sectionLabel As New Label With {.Text = title, .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .ForeColor = Color.FromArgb(28, 117, 77), .AutoSize = True, .Margin = New Padding(0, 10, 0, 5), .Anchor = AnchorStyles.Left}
+                    fields.Controls.Add(sectionLabel, 0, rowIndex)
+                    fields.SetColumnSpan(sectionLabel, 2)
+                End Sub
+            Dim addDialogField As Action(Of String, Control, Integer, Integer, Integer) =
+                Sub(caption, inputControl, rowIndex, columnIndex, columnSpan)
+                    While fields.RowCount <= rowIndex
+                        fields.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+                        fields.RowCount += 1
+                    End While
+                    Dim fieldPanel As New TableLayoutPanel With {.ColumnCount = 1, .RowCount = 2, .Dock = DockStyle.Fill, .Margin = New Padding(0, 2, 12, 5), .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink, .BackColor = Color.Transparent}
+                    fieldPanel.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+                    fieldPanel.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+                    fieldPanel.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+                    fieldPanel.Controls.Add(New Label With {.Text = caption, .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.FromArgb(45, 55, 65), .Margin = If(String.IsNullOrWhiteSpace(caption), New Padding(0), New Padding(0, 0, 0, 4))}, 0, 0)
+                    inputControl.Dock = DockStyle.Fill
+                    inputControl.Margin = New Padding(0)
+                    fieldPanel.Controls.Add(inputControl, 0, 1)
+                    fields.Controls.Add(fieldPanel, columnIndex, rowIndex)
+                    If columnSpan > 1 Then fields.SetColumnSpan(fieldPanel, columnSpan)
+                End Sub
 
-        Dim currentPhotoBytes As Byte() = account.ProfilePhoto
-        Dim firstNameBox = New TextBox With {.Text = account.FirstName, .Dock = DockStyle.Fill}
-        Dim lastNameBox = New TextBox With {.Text = account.LastName, .Dock = DockStyle.Fill}
-        Dim initialsBox = New TextBox With {.Text = account.StaffInitials, .Dock = DockStyle.Fill}
-        Dim usernameBox = New TextBox With {.Text = account.Username, .Dock = DockStyle.Fill}
-        Dim roleBox As New ComboBox With {.Dock = DockStyle.Fill, .DropDownStyle = ComboBoxStyle.DropDownList}
-        roleBox.Items.AddRange({"Staff", "Admin", "Super Admin"})
-        roleBox.SelectedItem = If(roleBox.Items.Contains(account.Role), account.Role, "Staff")
-        Dim workShiftBox = New TextBox With {.Text = account.WorkShift, .Dock = DockStyle.Fill}
-        Dim emailBox = New TextBox With {.Text = account.EmailAddress, .Dock = DockStyle.Fill}
-        Dim contactBox = New TextBox With {.Text = account.ContactNumber, .Dock = DockStyle.Fill}
-        Dim hireDateBox = CreateDatePicker(account.HireDate)
-        Dim birthDateBox = CreateDatePicker(account.BirthDate)
-        Dim passwordBox = New TextBox With {.Dock = DockStyle.Fill, .UseSystemPasswordChar = True}
-        Dim confirmPasswordBox = New TextBox With {.Dock = DockStyle.Fill, .UseSystemPasswordChar = True}
-        Dim showPasswordsBox As New CheckBox With {.Text = "Show passwords", .AutoSize = True}
+            Dim currentPhotoBytes As Byte() = account.ProfilePhoto
+            Dim firstNameBox = New TextBox With {.Text = account.FirstName, .Dock = DockStyle.Fill}
+            Dim lastNameBox = New TextBox With {.Text = account.LastName, .Dock = DockStyle.Fill}
+            Dim initialsBox = New TextBox With {.Text = account.StaffInitials, .Dock = DockStyle.Fill}
+            Dim usernameBox = New TextBox With {.Text = account.Username, .Dock = DockStyle.Fill}
+            Dim roleBox As New ComboBox With {.Dock = DockStyle.Fill, .DropDownStyle = ComboBoxStyle.DropDownList}
+            roleBox.Items.AddRange({"Staff", "Admin", "Super Admin"})
+            roleBox.SelectedItem = If(roleBox.Items.Contains(account.Role), account.Role, "Staff")
+            Dim workShiftBox = New TextBox With {.Text = account.WorkShift, .Dock = DockStyle.Fill}
+            Dim emailBox = New TextBox With {.Text = account.EmailAddress, .Dock = DockStyle.Fill}
+            Dim contactBox = New TextBox With {.Text = account.ContactNumber, .Dock = DockStyle.Fill}
+            Dim hireDateBox = CreateDatePicker(account.HireDate)
+            Dim birthDateBox = CreateDatePicker(account.BirthDate)
+            Dim passwordBox = New TextBox With {.Dock = DockStyle.Fill, .UseSystemPasswordChar = True}
+            Dim confirmPasswordBox = New TextBox With {.Dock = DockStyle.Fill, .UseSystemPasswordChar = True}
+            Dim showPasswordsBox As New CheckBox With {.Text = "Show passwords", .AutoSize = True}
 
-        Dim photoPreview As New PictureBox With {.Size = New Size(88, 88), .SizeMode = PictureBoxSizeMode.Normal, .BackColor = Color.White, .BorderStyle = BorderStyle.None, .Margin = New Padding(0, 0, 14, 0)}
+            Dim photoPreview As New PictureBox With {.Size = New Size(88, 88), .SizeMode = PictureBoxSizeMode.Normal, .BackColor = Color.White, .BorderStyle = BorderStyle.None, .Margin = New Padding(0, 0, 14, 0)}
 
-        Dim uploadPhotoButton As New Button With {
-            .Text = If(currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0, "Change Photo...", "Upload Photo..."),
-            .Size = New Size(124, 30),
-            .ForeColor = Color.White,
-            .Font = New Font("Segoe UI", 8.5F, FontStyle.Bold),
-            .Cursor = Cursors.Hand
-        }
-        ApplySmoothPhotoButtonStyle(
-            uploadPhotoButton,
-            radius:=8.0F,
-            normalColor:=Color.FromArgb(20, 100, 60),
-            hoverColor:=Color.FromArgb(28, 124, 78),
-            downColor:=Color.FromArgb(16, 88, 54)
-        )
+            Dim uploadPhotoButton As New Button With {
+                .Text = If(currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0, "Change Photo...", "Upload Photo..."),
+                .Size = New Size(124, 30),
+                .ForeColor = Color.White,
+                .Font = New Font("Segoe UI", 8.5F, FontStyle.Bold),
+                .Cursor = Cursors.Hand
+            }
+            ApplySmoothPhotoButtonStyle(
+                uploadPhotoButton,
+                radius:=8.0F,
+                normalColor:=Color.FromArgb(20, 100, 60),
+                hoverColor:=Color.FromArgb(28, 124, 78),
+                downColor:=Color.FromArgb(16, 88, 54)
+            )
 
-        Dim removePhotoButton As New Button With {
-            .Text = "Remove",
-            .Size = New Size(84, 30),
-            .ForeColor = Color.White,
-            .Font = New Font("Segoe UI", 8.5F),
-            .Cursor = Cursors.Hand,
-            .Enabled = (currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0)
-        }
-        ApplySmoothPhotoButtonStyle(
-            removePhotoButton,
-            radius:=8.0F,
-            normalColor:=Color.FromArgb(202, 58, 58),
-            hoverColor:=Color.FromArgb(181, 45, 45),
-            downColor:=Color.FromArgb(155, 36, 36),
-            disabledColor:=Color.FromArgb(215, 145, 145)
-        )
+            Dim removePhotoButton As New Button With {
+                .Text = "Remove",
+                .Size = New Size(84, 30),
+                .ForeColor = Color.White,
+                .Font = New Font("Segoe UI", 8.5F),
+                .Cursor = Cursors.Hand,
+                .Enabled = (currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0)
+            }
+            ApplySmoothPhotoButtonStyle(
+                removePhotoButton,
+                radius:=8.0F,
+                normalColor:=Color.FromArgb(202, 58, 58),
+                hoverColor:=Color.FromArgb(181, 45, 45),
+                downColor:=Color.FromArgb(155, 36, 36),
+                disabledColor:=Color.FromArgb(215, 145, 145)
+            )
 
-        Dim photoStatusLabel As New Label With {
-            .Text = If(currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0, "Circular profile photo active", "JPG, PNG, or BMP (max 5 MB)"),
-            .AutoSize = True,
-            .Font = New Font("Segoe UI", 8.0F),
-            .ForeColor = Color.Gray,
-            .Margin = New Padding(0, 6, 0, 0)
-        }
+            Dim photoStatusLabel As New Label With {
+                .Text = If(currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0, "Circular profile photo active", "JPG, PNG, or BMP (max 5 MB)"),
+                .AutoSize = True,
+                .Font = New Font("Segoe UI", 8.0F),
+                .ForeColor = Color.Gray,
+                .Margin = New Padding(0, 6, 0, 0)
+            }
 
-        Dim refreshPhotoPreview As Action =
-            Sub()
-                Dim oldImage = photoPreview.Image
-                Dim hasPhoto = (currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0)
-                photoPreview.Image = CreateCircularAvatarImage(currentPhotoBytes, initialsBox.Text, 88)
-                uploadPhotoButton.Text = If(hasPhoto, "Change Photo...", "Upload Photo...")
-                removePhotoButton.Enabled = hasPhoto
-                oldImage?.Dispose()
-            End Sub
-        refreshPhotoPreview()
+            Dim refreshPhotoPreview As Action =
+                Sub()
+                    Dim oldImage = photoPreview.Image
+                    Dim hasPhoto = (currentPhotoBytes IsNot Nothing AndAlso currentPhotoBytes.Length > 0)
+                    photoPreview.Image = CreateCircularAvatarImage(currentPhotoBytes, initialsBox.Text, 88)
+                    uploadPhotoButton.Text = If(hasPhoto, "Change Photo...", "Upload Photo...")
+                    removePhotoButton.Enabled = hasPhoto
+                    oldImage?.Dispose()
+                End Sub
+            refreshPhotoPreview()
 
-        AddHandler initialsBox.TextChanged, Sub()
-                                                If currentPhotoBytes Is Nothing OrElse currentPhotoBytes.Length = 0 Then refreshPhotoPreview()
-                                            End Sub
+            AddHandler initialsBox.TextChanged, Sub()
+                                                    If currentPhotoBytes Is Nothing OrElse currentPhotoBytes.Length = 0 Then refreshPhotoPreview()
+                                                End Sub
 
-        AddHandler uploadPhotoButton.Click,
-            Sub()
-                Using openDialog As New OpenFileDialog()
-                    openDialog.Title = "Select Employee Photo"
-                    openDialog.Filter = "Image Files (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp"
-                    If openDialog.ShowDialog(dialog) = DialogResult.OK Then
-                        Try
-                            Dim info As New FileInfo(openDialog.FileName)
-                            If info.Length > 5 * 1024 * 1024 Then
-                                ThemedMessageBox.Show("Please select an image smaller than 5 MB.", "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                                Return
-                            End If
-                            Dim bytes = File.ReadAllBytes(openDialog.FileName)
-                            Dim testImg = BytesToImage(bytes)
-                            If testImg Is Nothing Then
-                                ThemedMessageBox.Show("The selected file is not a valid image.", "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                                Return
-                            End If
-                            testImg.Dispose()
-                            currentPhotoBytes = bytes
-                            photoStatusLabel.Text = Path.GetFileName(openDialog.FileName)
-                            refreshPhotoPreview()
-                        Catch ex As Exception
-                            ThemedMessageBox.Show("Could not load photo. " & ex.Message, "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        End Try
-                    End If
-                End Using
-            End Sub
+            AddHandler uploadPhotoButton.Click,
+                Sub()
+                    Using openDialog As New OpenFileDialog()
+                        openDialog.Title = "Select Employee Photo"
+                        openDialog.Filter = "Image Files (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp"
+                        If openDialog.ShowDialog(dialog) = DialogResult.OK Then
+                            Try
+                                Dim info As New FileInfo(openDialog.FileName)
+                                If info.Length > 5 * 1024 * 1024 Then
+                                    ThemedMessageBox.Show("Please select an image smaller than 5 MB.", "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                                    Return
+                                End If
+                                Dim bytes = File.ReadAllBytes(openDialog.FileName)
+                                Dim testImg = BytesToImage(bytes)
+                                If testImg Is Nothing Then
+                                    ThemedMessageBox.Show("The selected file is not a valid image.", "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                                    Return
+                                End If
+                                testImg.Dispose()
+                                currentPhotoBytes = bytes
+                                photoStatusLabel.Text = Path.GetFileName(openDialog.FileName)
+                                refreshPhotoPreview()
+                            Catch ex As Exception
+                                ThemedMessageBox.Show("Could not load photo. " & ex.Message, "Employee Photo", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                            End Try
+                        End If
+                    End Using
+                End Sub
 
-        AddHandler removePhotoButton.Click,
-            Sub()
-                currentPhotoBytes = Nothing
-                photoStatusLabel.Text = "Photo removed (default circular initials)"
-                refreshPhotoPreview()
-            End Sub
+            AddHandler removePhotoButton.Click,
+                Sub()
+                    currentPhotoBytes = Nothing
+                    photoStatusLabel.Text = "Photo removed (default circular initials)"
+                    refreshPhotoPreview()
+                End Sub
 
-        Dim photoButtonsRow As New FlowLayoutPanel With {.FlowDirection = FlowDirection.LeftToRight, .AutoSize = True, .WrapContents = False, .Margin = New Padding(0)}
-        photoButtonsRow.Controls.Add(uploadPhotoButton)
-        photoButtonsRow.Controls.Add(removePhotoButton)
+            Dim photoButtonsRow As New FlowLayoutPanel With {.FlowDirection = FlowDirection.LeftToRight, .AutoSize = True, .WrapContents = False, .Margin = New Padding(0)}
+            photoButtonsRow.Controls.Add(uploadPhotoButton)
+            photoButtonsRow.Controls.Add(removePhotoButton)
 
-        Dim photoActionsStack As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 14, 0, 0)}
-        photoActionsStack.Controls.Add(photoButtonsRow)
-        photoActionsStack.Controls.Add(photoStatusLabel)
+            Dim photoActionsStack As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .AutoSize = True, .WrapContents = False, .Margin = New Padding(0, 14, 0, 0)}
+            photoActionsStack.Controls.Add(photoButtonsRow)
+            photoActionsStack.Controls.Add(photoStatusLabel)
 
-        Dim photoContainer As New FlowLayoutPanel With {.FlowDirection = FlowDirection.LeftToRight, .AutoSize = True, .WrapContents = False, .Dock = DockStyle.Fill}
-        photoContainer.Controls.Add(photoPreview)
-        photoContainer.Controls.Add(photoActionsStack)
+            Dim photoContainer As New FlowLayoutPanel With {.FlowDirection = FlowDirection.LeftToRight, .AutoSize = True, .WrapContents = False, .Dock = DockStyle.Fill}
+            photoContainer.Controls.Add(photoPreview)
+            photoContainer.Controls.Add(photoActionsStack)
 
-        Dim lengthRule As New Label With {.AutoSize = True}
-        Dim capitalRule As New Label With {.AutoSize = True}
-        Dim numberRule As New Label With {.AutoSize = True}
-        Dim symbolRule As New Label With {.AutoSize = True}
-        Dim passwordRules As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .WrapContents = False, .AutoSize = True}
-        passwordRules.Controls.AddRange({lengthRule, capitalRule, numberRule, symbolRule})
+            Dim lengthRule As New Label With {.AutoSize = True}
+            Dim capitalRule As New Label With {.AutoSize = True}
+            Dim numberRule As New Label With {.AutoSize = True}
+            Dim symbolRule As New Label With {.AutoSize = True}
+            Dim passwordRules As New FlowLayoutPanel With {.FlowDirection = FlowDirection.TopDown, .WrapContents = False, .AutoSize = True}
+            passwordRules.Controls.AddRange({lengthRule, capitalRule, numberRule, symbolRule})
 
-        UpdatePasswordRules(passwordBox.Text, lengthRule, capitalRule, numberRule, symbolRule)
-        AddHandler passwordBox.TextChanged, Sub() UpdatePasswordRules(passwordBox.Text, lengthRule, capitalRule, numberRule, symbolRule)
-        AddHandler showPasswordsBox.CheckedChanged, Sub()
-                                                        passwordBox.UseSystemPasswordChar = Not showPasswordsBox.Checked
-                                                        confirmPasswordBox.UseSystemPasswordChar = Not showPasswordsBox.Checked
-                                                    End Sub
+            UpdatePasswordRules(passwordBox.Text, lengthRule, capitalRule, numberRule, symbolRule)
+            AddHandler passwordBox.TextChanged, Sub() UpdatePasswordRules(passwordBox.Text, lengthRule, capitalRule, numberRule, symbolRule)
+            AddHandler showPasswordsBox.CheckedChanged, Sub()
+                                                            passwordBox.UseSystemPasswordChar = Not showPasswordsBox.Checked
+                                                            confirmPasswordBox.UseSystemPasswordChar = Not showPasswordsBox.Checked
+                                                        End Sub
 
-        Dim pinBox = New TextBox With {
-            .Dock = DockStyle.Fill,
-            .UseSystemPasswordChar = True,
-            .MaxLength = 4,
-            .PlaceholderText = If(isNew, "Optional 4-digit PIN", "Leave blank to keep current PIN")
-        }
-        AddHandler pinBox.KeyPress,
-            Sub(s, ev)
-                If Not Char.IsControl(ev.KeyChar) AndAlso Not Char.IsDigit(ev.KeyChar) Then ev.Handled = True
-            End Sub
-        Dim activeBox = New CheckBox With {.Text = "Employee is active", .Checked = account.IsActive, .AutoSize = True}
+            Dim pinBox = New TextBox With {
+                .Dock = DockStyle.Fill,
+                .UseSystemPasswordChar = True,
+                .MaxLength = 4,
+                .PlaceholderText = If(isNew, "Optional 4-digit PIN", "Leave blank to keep current PIN")
+            }
+            AddHandler pinBox.KeyPress,
+                Sub(s, ev)
+                    If Not Char.IsControl(ev.KeyChar) AndAlso Not Char.IsDigit(ev.KeyChar) Then ev.Handled = True
+                End Sub
+            Dim activeBox = New CheckBox With {.Text = "Employee is active", .Checked = account.IsActive, .AutoSize = True}
 
-        addDialogSection("PERSONAL INFORMATION", 0)
-        addDialogField("Profile photo", photoContainer, 1, 0, 2)
-        addDialogField("First name *", firstNameBox, 2, 0, 1)
-        addDialogField("Last name *", lastNameBox, 2, 1, 1)
-        addDialogField("Birth date *", birthDateBox, 3, 0, 1)
-        addDialogField("Email address", emailBox, 3, 1, 1)
-        addDialogField("Contact number", contactBox, 4, 0, 2)
-        addDialogSection("EMPLOYMENT INFORMATION", 5)
-        addDialogField("Staff initials *", initialsBox, 6, 0, 1)
-        addDialogField("Work shift *", workShiftBox, 6, 1, 1)
-        addDialogField("Role *", roleBox, 7, 0, 1)
-        addDialogField("Hire date *", hireDateBox, 7, 1, 1)
-        addDialogField("", activeBox, 8, 0, 2)
-        addDialogSection("LOGIN CREDENTIALS", 9)
-        addDialogField("Username *", usernameBox, 10, 0, 1)
-        addDialogField("Account PIN (4 digits)", pinBox, 10, 1, 1)
-        If isNew Then
-            addDialogField("Password *", passwordBox, 11, 0, 1)
-            addDialogField("Confirm password *", confirmPasswordBox, 11, 1, 1)
-            addDialogField("", showPasswordsBox, 12, 0, 1)
-            addDialogField("Password requirements", passwordRules, 12, 1, 1)
-        End If
+            addDialogSection("PERSONAL INFORMATION", 0)
+            addDialogField("Profile photo", photoContainer, 1, 0, 2)
+            addDialogField("First name *", firstNameBox, 2, 0, 1)
+            addDialogField("Last name *", lastNameBox, 2, 1, 1)
+            addDialogField("Birth date *", birthDateBox, 3, 0, 1)
+            addDialogField("Email address", emailBox, 3, 1, 1)
+            addDialogField("Contact number", contactBox, 4, 0, 2)
+            addDialogSection("EMPLOYMENT INFORMATION", 5)
+            addDialogField("Staff initials *", initialsBox, 6, 0, 1)
+            addDialogField("Work shift *", workShiftBox, 6, 1, 1)
+            addDialogField("Role *", roleBox, 7, 0, 1)
+            addDialogField("Hire date *", hireDateBox, 7, 1, 1)
+            addDialogField("", activeBox, 8, 0, 2)
+            addDialogSection("LOGIN CREDENTIALS", 9)
+            addDialogField("Username *", usernameBox, 10, 0, 1)
+            addDialogField("Account PIN (4 digits)", pinBox, 10, 1, 1)
+            If isNew Then
+                addDialogField("Password *", passwordBox, 11, 0, 1)
+                addDialogField("Confirm password *", confirmPasswordBox, 11, 1, 1)
+                addDialogField("", showPasswordsBox, 12, 0, 1)
+                addDialogField("Password requirements", passwordRules, 12, 1, 1)
+            End If
 
-        Dim buttons As New FlowLayoutPanel With {.Dock = DockStyle.Bottom, .Height = 62, .FlowDirection = FlowDirection.RightToLeft, .Padding = New Padding(16, 12, 18, 10), .BackColor = Color.White, .WrapContents = False}
+            Dim buttons As New FlowLayoutPanel With {.Dock = DockStyle.Bottom, .Height = 62, .FlowDirection = FlowDirection.RightToLeft, .Padding = New Padding(16, 12, 18, 10), .BackColor = Color.White, .WrapContents = False}
 
-        Dim cancelButton As New Button With {
-            .Text = "Cancel",
-            .DialogResult = DialogResult.Cancel,
-            .Width = 90,
-            .Height = 34,
-            .ForeColor = Color.FromArgb(65, 75, 85),
-            .Font = New Font("Segoe UI", 9.0F),
-            .Cursor = Cursors.Hand
-        }
-        ApplySmoothPhotoButtonStyle(
-            cancelButton,
-            radius:=8.0F,
-            normalColor:=Color.FromArgb(238, 241, 244),
-            hoverColor:=Color.FromArgb(226, 231, 235),
-            downColor:=Color.FromArgb(215, 221, 226)
-        )
+            Dim cancelButton As New Button With {
+                .Text = "Cancel",
+                .DialogResult = DialogResult.Cancel,
+                .Width = 90,
+                .Height = 34,
+                .ForeColor = Color.FromArgb(65, 75, 85),
+                .Font = New Font("Segoe UI", 9.0F),
+                .Cursor = Cursors.Hand
+            }
+            ApplySmoothPhotoButtonStyle(
+                cancelButton,
+                radius:=8.0F,
+                normalColor:=Color.FromArgb(238, 241, 244),
+                hoverColor:=Color.FromArgb(226, 231, 235),
+                downColor:=Color.FromArgb(215, 221, 226)
+            )
 
-        Dim saveButton As New Button With {
-            .Text = If(isNew, "Save Employee", "Save Changes"),
-            .Width = 128,
-            .Height = 34,
-            .ForeColor = Color.White,
-            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
-            .Cursor = Cursors.Hand
-        }
-        ApplySmoothPhotoButtonStyle(
-            saveButton,
-            radius:=8.0F,
-            normalColor:=Color.FromArgb(19, 111, 69),
-            hoverColor:=Color.FromArgb(28, 124, 78),
-            downColor:=Color.FromArgb(16, 88, 54)
-        )
-        AddHandler saveButton.Click,
-            Sub()
-                Dim newFirst = firstNameBox.Text.Trim()
-                Dim newLast = lastNameBox.Text.Trim()
-                Dim newInitials = initialsBox.Text.Trim()
-                Dim newUsername = usernameBox.Text.Trim()
-                Dim newShift = workShiftBox.Text.Trim()
-                Dim newRole = roleBox.Text
-                Dim newEmail = emailBox.Text.Trim()
-                Dim newContact = contactBox.Text.Trim()
-                Dim newHireDate As DateTime? = If(hireDateBox.Checked, CType(hireDateBox.Value.Date, DateTime?), Nothing)
-                Dim newBirthDate As DateTime? = If(birthDateBox.Checked, CType(birthDateBox.Value.Date, DateTime?), Nothing)
-                Dim newPin = pinBox.Text.Trim()
+            Dim saveButton As New Button With {
+                .Text = If(isNew, "Save Employee", "Save Changes"),
+                .Width = 128,
+                .Height = 34,
+                .ForeColor = Color.White,
+                .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+                .Cursor = Cursors.Hand
+            }
+            ApplySmoothPhotoButtonStyle(
+                saveButton,
+                radius:=8.0F,
+                normalColor:=Color.FromArgb(19, 111, 69),
+                hoverColor:=Color.FromArgb(28, 124, 78),
+                downColor:=Color.FromArgb(16, 88, 54)
+            )
+            AddHandler saveButton.Click,
+                Sub()
+                    Dim newFirst = firstNameBox.Text.Trim()
+                    Dim newLast = lastNameBox.Text.Trim()
+                    Dim newInitials = initialsBox.Text.Trim()
+                    Dim newUsername = usernameBox.Text.Trim()
+                    Dim newShift = workShiftBox.Text.Trim()
+                    Dim newRole = roleBox.Text
+                    Dim newEmail = emailBox.Text.Trim()
+                    Dim newContact = contactBox.Text.Trim()
+                    Dim newHireDate As DateTime? = If(hireDateBox.Checked, CType(hireDateBox.Value.Date, DateTime?), Nothing)
+                    Dim newBirthDate As DateTime? = If(birthDateBox.Checked, CType(birthDateBox.Value.Date, DateTime?), Nothing)
+                    Dim newPin = pinBox.Text.Trim()
 
-                If String.IsNullOrWhiteSpace(newFirst) OrElse String.IsNullOrWhiteSpace(newLast) OrElse String.IsNullOrWhiteSpace(newUsername) OrElse String.IsNullOrWhiteSpace(newInitials) Then
-                    ThemedMessageBox.Show("Please complete all required (*) fields.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                    Return
-                End If
-                If newPin.Length > 0 AndAlso (newPin.Length <> 4 OrElse Not newPin.All(AddressOf Char.IsDigit)) Then
-                    ThemedMessageBox.Show("Account PIN must be exactly 4 numeric digits.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                    pinBox.Focus()
-                    Return
-                End If
-                If isNew Then
-                    If Not IsPasswordStrong(passwordBox.Text) Then
-                        ThemedMessageBox.Show("Password does not meet all security requirements.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                        passwordBox.Focus()
+                    If String.IsNullOrWhiteSpace(newFirst) OrElse String.IsNullOrWhiteSpace(newLast) OrElse String.IsNullOrWhiteSpace(newUsername) OrElse String.IsNullOrWhiteSpace(newInitials) Then
+                        ThemedMessageBox.Show("Please complete all required (*) fields.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
                         Return
                     End If
-                    If passwordBox.Text <> confirmPasswordBox.Text Then
-                        ThemedMessageBox.Show("Passwords do not match.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                        confirmPasswordBox.Focus()
+                    If newPin.Length > 0 AndAlso (newPin.Length <> 4 OrElse Not newPin.All(AddressOf Char.IsDigit)) Then
+                        ThemedMessageBox.Show("Account PIN must be exactly 4 numeric digits.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                        pinBox.Focus()
                         Return
                     End If
-                Else
-                    Dim changed = Not String.Equals(If(account.FirstName, ""), newFirst, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.LastName, ""), newLast, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.StaffInitials, ""), newInitials, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.Username, ""), newUsername, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.WorkShift, ""), newShift, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.Role, ""), newRole, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.EmailAddress, ""), newEmail, StringComparison.Ordinal) OrElse
-                                  Not String.Equals(If(account.ContactNumber, ""), newContact, StringComparison.Ordinal) OrElse
-                                  Not Nullable.Equals(account.HireDate, newHireDate) OrElse
-                                  Not Nullable.Equals(account.BirthDate, newBirthDate) OrElse
-                                  account.IsActive <> activeBox.Checked OrElse
-                                  newPin.Length > 0 OrElse
-                                  Not AreByteArraysEqual(account.ProfilePhoto, currentPhotoBytes)
-                    If Not changed Then
-                        ThemedMessageBox.Show("No changes were made to this employee.", "Nothing to Save", MessageBoxButtons.OK, MessageBoxIcon.Information)
-                        Return
+                    If isNew Then
+                        If Not IsPasswordStrong(passwordBox.Text) Then
+                            ThemedMessageBox.Show("Password does not meet all security requirements.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                            passwordBox.Focus()
+                            Return
+                        End If
+                        If passwordBox.Text <> confirmPasswordBox.Text Then
+                            ThemedMessageBox.Show("Passwords do not match.", "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                            confirmPasswordBox.Focus()
+                            Return
+                        End If
+                    Else
+                        Dim changed = Not String.Equals(If(account.FirstName, ""), newFirst, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.LastName, ""), newLast, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.StaffInitials, ""), newInitials, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.Username, ""), newUsername, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.WorkShift, ""), newShift, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.Role, ""), newRole, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.EmailAddress, ""), newEmail, StringComparison.Ordinal) OrElse
+                                      Not String.Equals(If(account.ContactNumber, ""), newContact, StringComparison.Ordinal) OrElse
+                                      Not Nullable.Equals(account.HireDate, newHireDate) OrElse
+                                      Not Nullable.Equals(account.BirthDate, newBirthDate) OrElse
+                                      account.IsActive <> activeBox.Checked OrElse
+                                      newPin.Length > 0 OrElse
+                                      Not AreByteArraysEqual(account.ProfilePhoto, currentPhotoBytes)
+                        If Not changed Then
+                            ThemedMessageBox.Show("No changes were made to this employee.", "Nothing to Save", MessageBoxButtons.OK, MessageBoxIcon.Information)
+                            Return
+                        End If
                     End If
-                End If
 
-                Try
-                    SaveAccount(account.UserId, isNew, newUsername, newFirst & " " & newLast, newFirst, newLast, newInitials, newRole, newShift, newEmail, newContact, DateFromPicker(hireDateBox), DateFromPicker(birthDateBox), newPin, passwordBox.Text, activeBox.Checked, currentPhotoBytes)
-                    dialog.DialogResult = DialogResult.OK
-                    dialog.Close()
-                    LoadAccounts()
-                    RefreshAllHeaderAvatars()
-                Catch ex As MySqlException When ex.Number = 1062
-                    ThemedMessageBox.Show("That username is already in use. Choose a different username.", "Duplicate Username", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                Catch ex As MySqlException
-                    ThemedMessageBox.Show("Could not save the employee. " & ex.Message, "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Error)
-                End Try
-            End Sub
+                    Try
+                        SaveAccount(account.UserId, isNew, newUsername, newFirst & " " & newLast, newFirst, newLast, newInitials, newRole, newShift, newEmail, newContact, DateFromPicker(hireDateBox), DateFromPicker(birthDateBox), newPin, passwordBox.Text, activeBox.Checked, currentPhotoBytes)
+                        dialog.DialogResult = DialogResult.OK
+                        dialog.Close()
+                        LoadAccounts()
+                        RefreshAllHeaderAvatars()
+                    Catch ex As MySqlException When ex.Number = 1062
+                        ThemedMessageBox.Show("That username is already in use. Choose a different username.", "Duplicate Username", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Catch ex As MySqlException
+                        ThemedMessageBox.Show("Could not save the employee. " & ex.Message, "Employee Management", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                    End Try
+                End Sub
 
-        AddHandler dialog.FormClosed, Sub() photoPreview.Image?.Dispose()
+            AddHandler dialog.FormClosed, Sub() photoPreview.Image?.Dispose()
 
-        buttons.Controls.Add(saveButton)
-        buttons.Controls.Add(cancelButton)
-        dialog.AcceptButton = saveButton
-        dialog.CancelButton = cancelButton
-        dialog.Controls.Add(fields)
-        dialog.Controls.Add(buttons)
-        dialog.Controls.Add(dialogHeader)
-        ThemedDialogStyler.Apply(dialog)
-        AddHandler dialog.Resize, Sub(sender, e) ApplySmoothRegion(dialog, 16)
-        ApplySmoothRegion(dialog, 16)
+            buttons.Controls.Add(saveButton)
+            buttons.Controls.Add(cancelButton)
+            dialog.AcceptButton = saveButton
+            dialog.CancelButton = cancelButton
+            dialog.Controls.Add(fields)
+            dialog.Controls.Add(buttons)
+            dialog.Controls.Add(dialogHeader)
+            ThemedDialogStyler.Apply(dialog)
+            AddHandler dialog.Resize, Sub(sender, e) ApplySmoothRegion(dialog, 16)
+            ApplySmoothRegion(dialog, 16)
             dialog.StartPosition = FormStartPosition.CenterParent
             dialog.ShowDialog(Me)
         End Using
@@ -5339,4 +5812,7 @@ Public Class SuperAdmin
         End If
     End Sub
 
+    Private Sub pnlHeaderDashboard_Paint(sender As Object, e As PaintEventArgs) Handles pnlHeaderDashboard.Paint
+
+    End Sub
 End Class

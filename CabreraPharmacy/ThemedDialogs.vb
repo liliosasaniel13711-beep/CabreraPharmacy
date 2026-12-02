@@ -247,11 +247,147 @@ Public Module ThemedMessageBox
             .Cursor = Cursors.Hand
         }
         button.FlatAppearance.BorderSize = 0
-        button.FlatAppearance.MouseOverBackColor = If(isPrimary, Color.FromArgb(18, 127, 91), Color.FromArgb(228, 235, 231))
-        button.FlatAppearance.MouseDownBackColor = If(isPrimary, darkGreen, Color.FromArgb(218, 228, 222))
-        AddHandler button.Resize, Sub(sender, e) ApplyRoundedRegion(button, 11)
-        ApplyRoundedRegion(button, 11)
+        button.FlatAppearance.MouseOverBackColor = Color.Transparent
+        button.FlatAppearance.MouseDownBackColor = Color.Transparent
+
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(button, True, Nothing)
+        Catch
+        End Try
+
+        Dim btnRadius As Single = 12.0F
+        Dim isHovered As Boolean = False
+        Dim isPressed As Boolean = False
+
+        Dim syncRegion As Action =
+            Sub()
+                If button.Width <= 1 OrElse button.Height <= 1 Then Exit Sub
+                Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(button.Width), CSng(button.Height))
+                Using path As GraphicsPath = CreateSmoothPillOrRoundPath(clipRect, btnRadius + 1.5F)
+                    Dim oldRegion = button.Region
+                    button.Region = New Region(path)
+                    If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                End Using
+            End Sub
+
+        syncRegion()
+
+        AddHandler button.HandleCreated,
+            Sub(sender, e)
+                syncRegion()
+                button.Invalidate()
+            End Sub
+
+        AddHandler button.Resize,
+            Sub(sender, e)
+                syncRegion()
+                button.Invalidate()
+            End Sub
+
+        AddHandler button.MouseEnter,
+            Sub(sender, e)
+                isHovered = True
+                button.Invalidate()
+            End Sub
+
+        AddHandler button.MouseLeave,
+            Sub(sender, e)
+                isHovered = False
+                isPressed = False
+                button.Invalidate()
+            End Sub
+
+        AddHandler button.MouseDown,
+            Sub(sender, e)
+                If e.Button = MouseButtons.Left Then
+                    isPressed = True
+                    button.Invalidate()
+                End If
+            End Sub
+
+        AddHandler button.MouseUp,
+            Sub(sender, e)
+                isPressed = False
+                button.Invalidate()
+            End Sub
+
+        AddHandler button.Paint,
+            Sub(sender, e)
+                If button.ClientSize.Width <= 2 OrElse button.ClientSize.Height <= 2 Then Exit Sub
+
+                Dim g As Graphics = e.Graphics
+                g.SmoothingMode = SmoothingMode.AntiAlias
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality
+                g.CompositingQuality = CompositingQuality.HighQuality
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic
+
+                Dim hostBg As Color = paleGreen
+                If button.Parent IsNot Nothing AndAlso button.Parent.BackColor <> Color.Transparent Then
+                    hostBg = button.Parent.BackColor
+                End If
+                g.Clear(hostBg)
+
+                Dim fillColor As Color
+                Dim textColor As Color
+
+                If isPrimary Then
+                    If isPressed Then
+                        fillColor = darkGreen
+                    ElseIf isHovered Then
+                        fillColor = Color.FromArgb(18, 127, 91)
+                    Else
+                        fillColor = accentGreen
+                    End If
+                    textColor = Color.White
+                Else
+                    If isPressed Then
+                        fillColor = Color.FromArgb(218, 228, 222)
+                    ElseIf isHovered Then
+                        fillColor = Color.FromArgb(228, 235, 231)
+                    Else
+                        fillColor = neutralButton
+                    End If
+                    textColor = darkGreen
+                End If
+
+                Dim drawRect As New RectangleF(1.5F, 1.5F, button.ClientSize.Width - 3.0F, button.ClientSize.Height - 3.0F)
+                Dim safeRadius As Single = Math.Min(btnRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+
+                Using fillPath As GraphicsPath = CreateSmoothPillOrRoundPath(drawRect, safeRadius),
+                      brush As New SolidBrush(fillColor)
+                    g.FillPath(brush, fillPath)
+                End Using
+
+                TextRenderer.DrawText(
+                    g,
+                    button.Text,
+                    button.Font,
+                    Rectangle.Round(drawRect),
+                    textColor,
+                    TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+                )
+            End Sub
+
         Return button
+    End Function
+
+    Private Function CreateSmoothPillOrRoundPath(rect As RectangleF, radius As Single) As GraphicsPath
+        Dim p As New GraphicsPath()
+        Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+        Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+        Dim d As Single = r * 2.0F
+        If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
     End Function
 
     Private Function PrimaryResult(buttons As MessageBoxButtons) As DialogResult
@@ -368,8 +504,9 @@ Public Module ThemedInputDialog
             Dim cancel As New Button With {.Text = "Cancel", .Size = New Size(88, 36), .BackColor = Color.FromArgb(239, 242, 244), .ForeColor = darkGreen, .FlatStyle = FlatStyle.Flat, .UseVisualStyleBackColor = False, .DialogResult = DialogResult.Cancel, .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold), .Cursor = Cursors.Hand, .Margin = New Padding(8, 0, 0, 0)}
             For Each button In {ok, cancel}
                 button.FlatAppearance.BorderSize = 0
-                button.FlatAppearance.MouseOverBackColor = If(button Is ok, Color.FromArgb(18, 127, 91), Color.FromArgb(228, 235, 231))
-                AddHandler button.Resize, Sub(sender, e) ApplyRoundedRegion(button, 8)
+                button.FlatAppearance.MouseOverBackColor = Color.Transparent
+                button.FlatAppearance.MouseDownBackColor = Color.Transparent
+                ApplySmoothInputButton(button, button Is ok, paleGreen)
             Next
             actions.Controls.Add(ok)
             actions.Controls.Add(cancel)
@@ -388,6 +525,110 @@ Public Module ThemedInputDialog
             End If
         End Using
         Return value
+    End Function
+
+    Private Sub ApplySmoothInputButton(button As Button, isPrimary As Boolean, hostBg As Color)
+        If button Is Nothing Then Return
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(button, True, Nothing)
+        Catch
+        End Try
+
+        Dim btnRadius As Single = 12.0F
+        Dim isHovered As Boolean = False
+        Dim isPressed As Boolean = False
+
+        Dim syncRegion As Action =
+            Sub()
+                If button.Width <= 1 OrElse button.Height <= 1 Then Exit Sub
+                Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(button.Width), CSng(button.Height))
+                Using path As GraphicsPath = BuildRoundPath(clipRect, btnRadius + 1.5F)
+                    Dim oldRegion = button.Region
+                    button.Region = New Region(path)
+                    If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                End Using
+            End Sub
+
+        syncRegion()
+
+        AddHandler button.HandleCreated, Sub(s, e)
+                                             syncRegion()
+                                             button.Invalidate()
+                                         End Sub
+        AddHandler button.Resize, Sub(s, e)
+                                      syncRegion()
+                                      button.Invalidate()
+                                  End Sub
+        AddHandler button.MouseEnter, Sub(s, e)
+                                          isHovered = True
+                                          button.Invalidate()
+                                      End Sub
+        AddHandler button.MouseLeave, Sub(s, e)
+                                          isHovered = False
+                                          isPressed = False
+                                          button.Invalidate()
+                                      End Sub
+        AddHandler button.MouseDown, Sub(s, e)
+                                         If e.Button = MouseButtons.Left Then
+                                             isPressed = True
+                                             button.Invalidate()
+                                         End If
+                                     End Sub
+        AddHandler button.MouseUp, Sub(s, e)
+                                       isPressed = False
+                                       button.Invalidate()
+                                   End Sub
+        AddHandler button.Paint,
+            Sub(s, e)
+                If button.ClientSize.Width <= 2 OrElse button.ClientSize.Height <= 2 Then Exit Sub
+                Dim g As Graphics = e.Graphics
+                g.SmoothingMode = SmoothingMode.AntiAlias
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality
+                g.CompositingQuality = CompositingQuality.HighQuality
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic
+
+                Dim bg As Color = If(button.Parent IsNot Nothing AndAlso button.Parent.BackColor <> Color.Transparent, button.Parent.BackColor, hostBg)
+                g.Clear(bg)
+
+                Dim fillColor As Color
+                Dim textColor As Color
+                If isPrimary Then
+                    fillColor = If(isPressed, darkGreen, If(isHovered, Color.FromArgb(18, 127, 91), accentGreen))
+                    textColor = Color.White
+                Else
+                    fillColor = If(isPressed, Color.FromArgb(218, 228, 222), If(isHovered, Color.FromArgb(228, 235, 231), Color.FromArgb(239, 242, 244)))
+                    textColor = darkGreen
+                End If
+
+                Dim drawRect As New RectangleF(1.5F, 1.5F, button.ClientSize.Width - 3.0F, button.ClientSize.Height - 3.0F)
+                Dim safeRadius As Single = Math.Min(btnRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+                Using fillPath As GraphicsPath = BuildRoundPath(drawRect, safeRadius),
+                      brush As New SolidBrush(fillColor)
+                    g.FillPath(brush, fillPath)
+                End Using
+
+                TextRenderer.DrawText(g, button.Text, button.Font, Rectangle.Round(drawRect), textColor,
+                                      TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis)
+            End Sub
+    End Sub
+
+    Private Function BuildRoundPath(rect As RectangleF, radius As Single) As GraphicsPath
+        Dim p As New GraphicsPath()
+        Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+        Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+        Dim d As Single = r * 2.0F
+        If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
     End Function
 
     Private Sub ApplyRoundedRegion(control As Control, radius As Integer)
@@ -639,14 +880,125 @@ Public Module ThemedDialogStyler
                 button.BackColor = If(isSecondary, neutralButton, accentGreen)
                 button.ForeColor = If(isSecondary, darkGreen, Color.White)
                 button.FlatAppearance.BorderSize = 0
-                button.FlatAppearance.MouseOverBackColor = If(isSecondary, Color.FromArgb(228, 235, 231), Color.FromArgb(18, 127, 91))
-                button.FlatAppearance.MouseDownBackColor = If(isSecondary, Color.FromArgb(218, 228, 222), darkGreen)
-                AddHandler button.Resize, Sub(sender, e) ApplyRoundedRegion(button, 11)
-                ApplyRoundedRegion(button, 11)
+                button.FlatAppearance.MouseOverBackColor = Color.Transparent
+                button.FlatAppearance.MouseDownBackColor = Color.Transparent
+                AttachSmoothStyledButton(button, Not isSecondary)
             End If
             If control.HasChildren Then ApplyButtonStyles(control.Controls)
         Next
     End Sub
+
+    Private Sub AttachSmoothStyledButton(button As Button, isPrimary As Boolean)
+        If button Is Nothing Then Return
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(button, True, Nothing)
+        Catch
+        End Try
+
+        Dim btnRadius As Single = 12.0F
+        Dim syncRegion As Action =
+            Sub()
+                If button.Width <= 1 OrElse button.Height <= 1 Then Exit Sub
+                Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(button.Width), CSng(button.Height))
+                Using path As GraphicsPath = BuildStyledRoundPath(clipRect, btnRadius + 1.5F)
+                    Dim oldRegion = button.Region
+                    button.Region = New Region(path)
+                    If oldRegion IsNot Nothing Then oldRegion.Dispose()
+                End Using
+            End Sub
+
+        syncRegion()
+
+        If button.AccessibleDescription <> "SmoothThemedDialogBtn" Then
+            button.AccessibleDescription = "SmoothThemedDialogBtn"
+            Dim isHovered As Boolean = False
+            Dim isPressed As Boolean = False
+
+            AddHandler button.HandleCreated, Sub(s, e)
+                                                 syncRegion()
+                                                 button.Invalidate()
+                                             End Sub
+            AddHandler button.Resize, Sub(s, e)
+                                          syncRegion()
+                                          button.Invalidate()
+                                      End Sub
+            AddHandler button.MouseEnter, Sub(s, e)
+                                              isHovered = True
+                                              button.Invalidate()
+                                          End Sub
+            AddHandler button.MouseLeave, Sub(s, e)
+                                              isHovered = False
+                                              isPressed = False
+                                              button.Invalidate()
+                                          End Sub
+            AddHandler button.MouseDown, Sub(s, e)
+                                             If e.Button = MouseButtons.Left Then
+                                                 isPressed = True
+                                                 button.Invalidate()
+                                             End If
+                                         End Sub
+            AddHandler button.MouseUp, Sub(s, e)
+                                           isPressed = False
+                                           button.Invalidate()
+                                       End Sub
+            AddHandler button.Paint,
+                Sub(s, e)
+                    If button.ClientSize.Width <= 2 OrElse button.ClientSize.Height <= 2 Then Exit Sub
+                    Dim g As Graphics = e.Graphics
+                    g.SmoothingMode = SmoothingMode.AntiAlias
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality
+                    g.CompositingQuality = CompositingQuality.HighQuality
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic
+
+                    Dim hostBg As Color = paleGreen
+                    If button.Parent IsNot Nothing AndAlso button.Parent.BackColor <> Color.Transparent Then
+                        hostBg = button.Parent.BackColor
+                    End If
+                    g.Clear(hostBg)
+
+                    Dim fillColor As Color
+                    Dim textColor As Color
+                    If isPrimary Then
+                        fillColor = If(isPressed, darkGreen, If(isHovered, Color.FromArgb(18, 127, 91), accentGreen))
+                        textColor = Color.White
+                    Else
+                        fillColor = If(isPressed, Color.FromArgb(218, 228, 222), If(isHovered, Color.FromArgb(228, 235, 231), neutralButton))
+                        textColor = darkGreen
+                    End If
+
+                    Dim drawRect As New RectangleF(1.5F, 1.5F, button.ClientSize.Width - 3.0F, button.ClientSize.Height - 3.0F)
+                    Dim safeRadius As Single = Math.Min(btnRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+                    Using fillPath As GraphicsPath = BuildStyledRoundPath(drawRect, safeRadius),
+                          brush As New SolidBrush(fillColor)
+                        g.FillPath(brush, fillPath)
+                    End Using
+
+                    TextRenderer.DrawText(g, button.Text, button.Font, Rectangle.Round(drawRect), textColor,
+                                          TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis)
+                End Sub
+        End If
+
+        button.Invalidate()
+    End Sub
+
+    Private Function BuildStyledRoundPath(rect As RectangleF, radius As Single) As GraphicsPath
+        Dim p As New GraphicsPath()
+        Dim maxR As Single = Math.Min(rect.Width, rect.Height) / 2.0F
+        Dim r As Single = Math.Max(0.0F, Math.Min(radius, maxR))
+        Dim d As Single = r * 2.0F
+        If r <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
+    End Function
 
     Private Sub PaintHeaderIcon(graphics As Graphics, bounds As Rectangle, title As String)
         graphics.SmoothingMode = SmoothingMode.AntiAlias

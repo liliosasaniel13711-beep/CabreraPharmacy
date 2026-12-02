@@ -1,4 +1,5 @@
 Imports System.Drawing
+Imports System.Drawing.Drawing2D
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 
@@ -171,6 +172,7 @@ Public Class DatabaseSettingsDialog
         localPresetButton.BackColor = Color.FromArgb(240, 247, 243)
         localPresetButton.ForeColor = Color.FromArgb(20, 100, 60)
         localPresetButton.Cursor = Cursors.Hand
+        localPresetButton.UseVisualStyleBackColor = False
         AddHandler localPresetButton.Click,
             Sub(sender, e)
                 serverTextBox.Text = "localhost"
@@ -223,6 +225,7 @@ Public Class DatabaseSettingsDialog
         testButton.ForeColor = Color.FromArgb(20, 100, 60)
         testButton.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         testButton.Cursor = Cursors.Hand
+        testButton.UseVisualStyleBackColor = False
         AddHandler testButton.Click, AddressOf TestButton_Click
 
         closeDialogButton.Text = "Cancel"
@@ -234,6 +237,7 @@ Public Class DatabaseSettingsDialog
         closeDialogButton.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         closeDialogButton.DialogResult = DialogResult.Cancel
         closeDialogButton.Cursor = Cursors.Hand
+        closeDialogButton.UseVisualStyleBackColor = False
 
         saveButton.Text = "Save && Apply"
         saveButton.Size = New Size(124, 36)
@@ -243,7 +247,13 @@ Public Class DatabaseSettingsDialog
         saveButton.ForeColor = Color.White
         saveButton.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
         saveButton.Cursor = Cursors.Hand
+        saveButton.UseVisualStyleBackColor = False
         AddHandler saveButton.Click, AddressOf SaveButton_Click
+
+        AttachSmoothDialogButton(localPresetButton, 8.0F, contentPanel.BackColor)
+        AttachSmoothDialogButton(testButton, 8.0F, footerPanel.BackColor)
+        AttachSmoothDialogButton(closeDialogButton, 8.0F, footerPanel.BackColor)
+        AttachSmoothDialogButton(saveButton, 8.0F, footerPanel.BackColor)
 
         footerPanel.Controls.AddRange({testButton, closeDialogButton, saveButton})
 
@@ -254,6 +264,170 @@ Public Class DatabaseSettingsDialog
         AcceptButton = saveButton
         CancelButton = closeDialogButton
         ThemedDialogStyler.Apply(Me)
+    End Sub
+
+    Private Function BuildDialogRoundPath(rect As RectangleF, radius As Single) As GraphicsPath
+        Dim p As New GraphicsPath()
+        Dim d As Single = Math.Max(1.0F, radius * 2.0F)
+        d = Math.Min(d, Math.Min(rect.Width, rect.Height))
+        If radius <= 0.0F OrElse rect.Width <= 0.0F OrElse rect.Height <= 0.0F Then
+            p.AddRectangle(rect)
+            p.CloseFigure()
+            Return p
+        End If
+        p.AddArc(rect.Left, rect.Top, d, d, 180.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Top, d, d, 270.0F, 90.0F)
+        p.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0.0F, 90.0F)
+        p.AddArc(rect.Left, rect.Bottom - d, d, d, 90.0F, 90.0F)
+        p.CloseFigure()
+        Return p
+    End Function
+
+    Private Sub SyncDialogButtonRegion(btn As Button, cornerRadius As Single)
+        If btn Is Nothing OrElse btn.Width <= 1 OrElse btn.Height <= 1 Then Return
+        Dim clipRect As New RectangleF(0.0F, 0.0F, CSng(btn.Width), CSng(btn.Height))
+        Using path As GraphicsPath = BuildDialogRoundPath(clipRect, cornerRadius + 1.0F)
+            Dim oldRegion = btn.Region
+            btn.Region = New Region(path)
+            If oldRegion IsNot Nothing Then oldRegion.Dispose()
+        End Using
+    End Sub
+
+    Private Sub AttachSmoothDialogButton(btn As Button, cornerRadius As Single, fallbackHostBg As Color)
+        If btn Is Nothing Then Return
+
+        btn.FlatStyle = FlatStyle.Flat
+        btn.UseVisualStyleBackColor = False
+        btn.FlatAppearance.BorderSize = 0
+        btn.FlatAppearance.MouseOverBackColor = Color.Transparent
+        btn.FlatAppearance.MouseDownBackColor = Color.Transparent
+
+        Try
+            Dim btnProp = GetType(Control).GetProperty("DoubleBuffered", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic)
+            If btnProp IsNot Nothing Then btnProp.SetValue(btn, True, Nothing)
+        Catch
+        End Try
+
+        SyncDialogButtonRegion(btn, cornerRadius)
+
+        Dim tagKey As String = "SmoothDialogRoundedButton:" & cornerRadius.ToString(Globalization.CultureInfo.InvariantCulture)
+        If btn.AccessibleDescription <> tagKey Then
+            btn.AccessibleDescription = tagKey
+
+            Dim isHovered As Boolean = False
+            Dim isPressed As Boolean = False
+
+            AddHandler btn.HandleCreated,
+                Sub(sender, e)
+                    SyncDialogButtonRegion(btn, cornerRadius)
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.Resize,
+                Sub(sender, e)
+                    SyncDialogButtonRegion(btn, cornerRadius)
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.EnabledChanged,
+                Sub(sender, e)
+                    If Not btn.Enabled Then
+                        isHovered = False
+                        isPressed = False
+                    End If
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.MouseEnter,
+                Sub(sender, e)
+                    If Not btn.Enabled Then Return
+                    isHovered = True
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.MouseLeave,
+                Sub(sender, e)
+                    isHovered = False
+                    isPressed = False
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.MouseDown,
+                Sub(sender, e)
+                    If btn.Enabled AndAlso e.Button = MouseButtons.Left Then
+                        isPressed = True
+                        btn.Invalidate()
+                    End If
+                End Sub
+
+            AddHandler btn.MouseUp,
+                Sub(sender, e)
+                    isPressed = False
+                    btn.Invalidate()
+                End Sub
+
+            AddHandler btn.Paint,
+                Sub(sender, e)
+                    If btn.ClientSize.Width <= 2 OrElse btn.ClientSize.Height <= 2 Then Return
+
+                    Dim g As Graphics = e.Graphics
+                    g.SmoothingMode = SmoothingMode.AntiAlias
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality
+                    g.CompositingQuality = CompositingQuality.HighQuality
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic
+
+                    Dim hostBg As Color = fallbackHostBg
+                    If btn.Parent IsNot Nothing AndAlso btn.Parent.BackColor <> Color.Transparent Then
+                        hostBg = btn.Parent.BackColor
+                    End If
+                    g.Clear(hostBg)
+
+                    Dim baseFill As Color = If(btn.BackColor <> Color.Transparent, btn.BackColor, Color.White)
+                    Dim fillColor As Color
+
+                    If Not btn.Enabled Then
+                        fillColor = Color.FromArgb(
+                            Math.Min(255, (baseFill.R + 255) \ 2),
+                            Math.Min(255, (baseFill.G + 255) \ 2),
+                            Math.Min(255, (baseFill.B + 255) \ 2)
+                        )
+                    ElseIf isPressed Then
+                        fillColor = Color.FromArgb(
+                            Math.Max(0, baseFill.R - 18),
+                            Math.Max(0, baseFill.G - 20),
+                            Math.Max(0, baseFill.B - 16)
+                        )
+                    ElseIf isHovered Then
+                        fillColor = Color.FromArgb(
+                            Math.Max(0, Math.Min(255, baseFill.R - 8)),
+                            Math.Max(0, Math.Min(255, baseFill.G - 8)),
+                            Math.Max(0, Math.Min(255, baseFill.B - 6))
+                        )
+                    Else
+                        fillColor = baseFill
+                    End If
+
+                    Dim drawRect As New RectangleF(1.0F, 1.0F, btn.ClientSize.Width - 2.0F, btn.ClientSize.Height - 2.0F)
+                    Dim safeRadius As Single = Math.Min(cornerRadius, Math.Min(drawRect.Width, drawRect.Height) / 2.0F)
+
+                    Using fillPath As GraphicsPath = BuildDialogRoundPath(drawRect, safeRadius),
+                          brush As New SolidBrush(fillColor)
+                        g.FillPath(brush, fillPath)
+                    End Using
+
+                    Dim textColor As Color = If(btn.ForeColor <> Color.Transparent, btn.ForeColor, Color.Black)
+                    TextRenderer.DrawText(
+                        g,
+                        btn.Text,
+                        btn.Font,
+                        Rectangle.Round(drawRect),
+                        textColor,
+                        TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine Or TextFormatFlags.EndEllipsis
+                    )
+                End Sub
+        End If
+
+        btn.Invalidate()
     End Sub
 
     Private Function BuildSettingsFromInputs() As DatabaseSettings
