@@ -240,6 +240,8 @@ Public Class Staff
     Private products As DataTable
     Private posFilteredRows As New List(Of DataRow)()
     Private currentProduct As DataRow
+    Private retailUnitSelector As ComboBox
+    Private retailUnitSelectorLabel As Label
     Private isWholesale As Boolean
     Private checkoutModeIsWholesale As Boolean
     Private clearClickedSelection As Boolean
@@ -303,10 +305,13 @@ Public Class Staff
     Private liveSyncConnected As Boolean = True
     Private liveSyncBadge As Label
     Private suppressSelectionWarningRefresh As Boolean = False
+    Private presentationShortcutPanel As Panel
 
     Private Sub Staff_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         Me.WindowState = FormWindowState.Maximized
         Me.FormBorderStyle = FormBorderStyle.None
+        Me.KeyPreview = True
+        AddHandler Me.KeyDown, AddressOf StaffForm_KeyDown
         ApplyStaffVisualTheme()
         CombineTransactionFilterPanels()
         welcomestaff_label.Text = CurrentFullName
@@ -314,6 +319,7 @@ Public Class Staff
         LoadStaffHeaderAvatar()
         searchFilterCombo.SelectedIndex = 0
         searchTextBox.PlaceholderText = "Search by brand, generic name, or placement..."
+        InitializeRetailPackSelector()
         AddHandler quantityPanel.Resize, AddressOf QuantityPanel_Resize
         AddHandler modePanel.Resize, AddressOf ModePanel_Resize
         AddHandler parentFilterPanel.Resize, AddressOf ParentFilterPanel_Resize
@@ -329,6 +335,10 @@ Public Class Staff
         AddHandler customerNameTextBox.TextChanged, AddressOf CustomerIdentity_TextChanged
         AddHandler idNumberTextBox.TextChanged, AddressOf CustomerIdentity_TextChanged
         InitializeWholesaleCheckoutUi()
+        customerNameTextBox.MaxLength = 25
+        idNumberTextBox.MaxLength = 20
+        tinIdTextBox.MaxLength = 9
+        birInvoiceTextBox.MaxLength = 7
         InitializeWholesaleCustomerUi()
         AddHandler cashTextBox.KeyPress, AddressOf cashTextBox_KeyPress
         AddHandler resultsGrid.CellMouseDown, AddressOf resultsGrid_CellMouseDown
@@ -354,6 +364,54 @@ Public Class Staff
         ApplyStaffGridSelectionColors(Me)
         InitializeLiveSync()
     End Sub
+
+    Private Sub StaffForm_KeyDown(sender As Object, e As KeyEventArgs)
+        If e.KeyCode <> Keys.Enter Then Return
+
+        Dim focusedControl = FindFocusedControl(Me)
+        Dim focusedCombo = TryCast(focusedControl, ComboBox)
+        If focusedCombo IsNot Nothing AndAlso focusedCombo.DroppedDown Then Return
+
+        If checkoutView.Visible Then
+            e.Handled = True
+            e.SuppressKeyPress = True
+            If confirmButton IsNot Nothing AndAlso confirmButton.Enabled Then confirmButton.PerformClick()
+            Return
+        End If
+
+        If Not transactionView.Visible OrElse restockView.Visible Then Return
+
+        ' Let the search box keep its existing Enter-to-search behavior.
+        If focusedControl Is searchTextBox OrElse focusedControl Is searchFilterCombo Then Return
+
+        e.Handled = True
+        e.SuppressKeyPress = True
+
+        If focusedControl Is checkoutButton OrElse IsControlWithin(focusedControl, cartCard) Then
+            checkoutButton.PerformClick()
+        ElseIf focusedControl Is addToCartButton OrElse currentProduct IsNot Nothing Then
+            addToCartButton.PerformClick()
+        ElseIf cart.Count > 0 Then
+            checkoutButton.PerformClick()
+        End If
+    End Sub
+
+    Private Function FindFocusedControl(root As Control) As Control
+        For Each child As Control In root.Controls
+            If child.ContainsFocus Then Return FindFocusedControl(child)
+        Next
+        Return root
+    End Function
+
+    Private Function IsControlWithin(control As Control, ancestor As Control) As Boolean
+        If control Is Nothing OrElse ancestor Is Nothing Then Return False
+        Dim current = control
+        While current IsNot Nothing
+            If current Is ancestor Then Return True
+            current = current.Parent
+        End While
+        Return False
+    End Function
 
     Private Sub LoadStaffHeaderAvatar()
         If userAvatar Is Nothing Then Return
@@ -432,6 +490,7 @@ Public Class Staff
 
     Private Sub sidebar_Resize(sender As Object, e As EventArgs) Handles sidebar.Resize
         PositionLogoutButton()
+        If presentationShortcutPanel IsNot Nothing Then PositionPresentationShortcutPanel(presentationShortcutPanel, sidebar)
     End Sub
 
     Private Sub PositionLogoutButton()
@@ -486,6 +545,9 @@ Public Class Staff
         logoutstaff_button.UseVisualStyleBackColor = False
         logoutstaff_button.FlatAppearance.BorderColor = Color.White
         logoutstaff_button.FlatAppearance.BorderSize = 1
+        presentationShortcutPanel = CreatePresentationShortcutPanel(Me)
+        sidebar.Controls.Add(presentationShortcutPanel)
+        PositionPresentationShortcutPanel(presentationShortcutPanel, sidebar)
         PositionLogoutButton()
         SidebarBranding.Apply(sidebar, logoBox, PharName, logoutstaff_button)
     End Sub
@@ -2234,7 +2296,7 @@ Public Class Staff
         AddHandler wholesalePaymentReferenceBox.TextChanged, Sub(sender, e) UpdateConfirmButtonAvailability()
 
         tinIdLabel = New Label With {
-            .Text = "TIN ID:",
+            .Text = "TIN ID (Optional):",
             .AutoSize = True,
             .Font = idNumberLabel.Font,
             .ForeColor = idNumberLabel.ForeColor,
@@ -2257,7 +2319,7 @@ Public Class Staff
         orderReviewCard.Controls.Add(tinIdTextBox)
 
         birInvoiceLabel = New Label With {
-            .Text = "BIR Invoice No.:",
+            .Text = "BIR Invoice No. (Optional):",
             .AutoSize = True,
             .Font = idNumberLabel.Font,
             .ForeColor = idNumberLabel.ForeColor,
@@ -2268,8 +2330,8 @@ Public Class Staff
             .Font = idNumberTextBox.Font,
             .BorderStyle = idNumberTextBox.BorderStyle,
             .BackColor = Color.White,
-            .MaxLength = 50,
-            .PlaceholderText = "e.g., 0001 (from BIR booklet)"
+            .MaxLength = 7,
+            .PlaceholderText = "e.g. 0001"
         }
         AddHandler birInvoiceTextBox.KeyPress,
             Sub(s, ev)
@@ -2327,14 +2389,73 @@ Public Class Staff
                               TextFormatFlags.Left Or TextFormatFlags.VerticalCenter)
     End Sub
 
+    Private Sub InitializeRetailPackSelector()
+        If retailUnitSelector IsNot Nothing Then Return
+        retailUnitSelectorLabel = New Label With {
+            .Name = "retailUnitSelectorLabel",
+            .Text = "Sell as:",
+            .AutoSize = True,
+            .Font = New Font("Segoe UI", 9.0F, FontStyle.Bold),
+            .ForeColor = darkGreen,
+            .Visible = False
+        }
+        retailUnitSelector = New ComboBox With {
+            .Name = "retailUnitSelector",
+            .DropDownStyle = ComboBoxStyle.DropDownList,
+            .Font = New Font("Segoe UI", 9.0F),
+            .Width = 148,
+            .Visible = False
+        }
+        quantityPanel.Controls.Add(retailUnitSelectorLabel)
+        quantityPanel.Controls.Add(retailUnitSelector)
+        AddHandler retailUnitSelector.SelectedIndexChanged, Sub(sender, e) UpdatePrescriptionEntryAvailability()
+    End Sub
+
+    Private Function GetUnitsPerBlister(product As DataRow) As Integer
+        If product Is Nothing OrElse
+           Not product.Table.Columns.Contains("Unit") OrElse product.IsNull("Unit") OrElse
+           Not ProductManager.IsBlisterEligibleUnit(Convert.ToString(product("Unit"))) OrElse
+           Not product.Table.Columns.Contains("Units/Blister") OrElse product.IsNull("Units/Blister") Then Return 0
+        Dim units As Integer
+        Integer.TryParse(Convert.ToString(product("Units/Blister")), units)
+        Return Math.Max(0, units)
+    End Function
+
+    Private Sub UpdateRetailPackSelector()
+        If retailUnitSelector Is Nothing OrElse retailUnitSelectorLabel Is Nothing Then Return
+        retailUnitSelector.BeginUpdate()
+        Try
+            retailUnitSelector.Items.Clear()
+            retailUnitSelector.Items.Add("Piece (pc)")
+            Dim unitsPerBlister = GetUnitsPerBlister(currentProduct)
+            If Not isWholesale AndAlso unitsPerBlister > 0 Then
+                retailUnitSelector.Items.Add("Blister (" & unitsPerBlister.ToString(CultureInfo.InvariantCulture) & " pcs)")
+                retailUnitSelectorLabel.Visible = True
+                retailUnitSelector.Visible = True
+                retailUnitSelector.SelectedIndex = 0
+            Else
+                retailUnitSelectorLabel.Visible = False
+                retailUnitSelector.Visible = False
+            End If
+        Finally
+            retailUnitSelector.EndUpdate()
+        End Try
+        QuantityPanel_Resize(quantityPanel, EventArgs.Empty)
+    End Sub
     Private Sub QuantityPanel_Resize(sender As Object, e As EventArgs)
         Dim centerTop = Math.Max(0, (quantityPanel.ClientSize.Height - addToCartButton.Height) \ 2)
         qtyLabel.Top = Math.Max(0, (quantityPanel.ClientSize.Height - qtyLabel.Height) \ 2)
         qtyMinusButton.Top = centerTop
         qtyTextBox.Top = Math.Max(0, (quantityPanel.ClientSize.Height - qtyTextBox.Height) \ 2)
         qtyPlusButton.Top = centerTop
+        Dim controlRight = qtyPlusButton.Right
+        If retailUnitSelector IsNot Nothing AndAlso retailUnitSelector.Visible Then
+            retailUnitSelectorLabel.Location = New Point(controlRight + 16, Math.Max(0, (quantityPanel.ClientSize.Height - retailUnitSelectorLabel.Height) \ 2))
+            retailUnitSelector.SetBounds(retailUnitSelectorLabel.Right + 8, Math.Max(0, (quantityPanel.ClientSize.Height - retailUnitSelector.Height) \ 2), 148, retailUnitSelector.Height)
+            controlRight = retailUnitSelector.Right
+        End If
         addToCartButton.Location = New Point(
-            Math.Max(qtyPlusButton.Right + 16, quantityPanel.ClientSize.Width - addToCartButton.Width - 12),
+            Math.Max(controlRight + 16, quantityPanel.ClientSize.Width - addToCartButton.Width - 12),
             centerTop)
     End Sub
 
@@ -2378,7 +2499,10 @@ Public Class Staff
             End If
             If birInvoiceLabel IsNot Nothing AndAlso birInvoiceTextBox IsNot Nothing Then
                 birInvoiceLabel.Location = New Point(idNumberLabel.Left, 310)
-                birInvoiceTextBox.SetBounds(idNumberTextBox.Left, 306, idNumberTextBox.Width, idNumberTextBox.Height)
+                Dim invoiceFieldLeft = Math.Max(idNumberTextBox.Left, birInvoiceLabel.Right + 8)
+                Dim invoiceFieldWidth = Math.Max(120, Math.Min(285, orderReviewCard.ClientSize.Width - invoiceFieldLeft - 24))
+                tinIdTextBox.SetBounds(invoiceFieldLeft, 272, invoiceFieldWidth, tinIdTextBox.Height)
+                birInvoiceTextBox.SetBounds(invoiceFieldLeft, 306, invoiceFieldWidth, birInvoiceTextBox.Height)
             End If
             orderSummaryLabel.Top = 346
             summaryTop = 374
@@ -2394,7 +2518,13 @@ Public Class Staff
             End If
             If birInvoiceLabel IsNot Nothing AndAlso birInvoiceTextBox IsNot Nothing AndAlso tinIdLabel IsNot Nothing AndAlso tinIdTextBox IsNot Nothing Then
                 birInvoiceLabel.Location = New Point(idNumberLabel.Left, tinIdLabel.Top + labelRowGap)
-                birInvoiceTextBox.SetBounds(idNumberTextBox.Left, tinIdTextBox.Top + inputRowGap, idNumberTextBox.Width, idNumberTextBox.Height)
+                Dim invoiceFieldLeft = Math.Max(idNumberTextBox.Left, birInvoiceLabel.Right + 8)
+                Dim invoiceFieldWidth = Math.Max(120, Math.Min(285, orderReviewCard.ClientSize.Width - invoiceFieldLeft - 24))
+                customerNameTextBox.SetBounds(invoiceFieldLeft, customerNameTextBox.Top, invoiceFieldWidth, customerNameTextBox.Height)
+                idNumberTextBox.SetBounds(invoiceFieldLeft, idNumberTextBox.Top, invoiceFieldWidth, idNumberTextBox.Height)
+                Dim tinFieldTop = idNumberTextBox.Top + inputRowGap
+                tinIdTextBox.SetBounds(invoiceFieldLeft, tinFieldTop, invoiceFieldWidth, tinIdTextBox.Height)
+                birInvoiceTextBox.SetBounds(invoiceFieldLeft, tinFieldTop + inputRowGap, invoiceFieldWidth, birInvoiceTextBox.Height)
                 orderSummaryLabel.Top = Math.Max(252, birInvoiceTextBox.Bottom + 16)
             ElseIf tinIdTextBox IsNot Nothing Then
                 orderSummaryLabel.Top = Math.Max(220, tinIdTextBox.Bottom + 18)
@@ -2576,6 +2706,7 @@ Public Class Staff
         If products IsNot Nothing Then BindSearchResults(products)
         UpdateTransactionScrollLayout()
         qtyLabel.Text = If(isWholesale, "Qty (Boxes):", "Quantity:")
+        UpdateRetailPackSelector()
     End Sub
 
     Private Sub TransactionView_Resize(sender As Object, e As EventArgs)
@@ -2814,7 +2945,8 @@ Public Class Staff
                 e.Value = Convert.ToString(row("Brand Name"))
             Case "Form"
                 Dim unitText = Convert.ToString(row("Unit"))
-                e.Value = If(isWholesale, "Box (" & Convert.ToString(row("Qty/Box")) & " " & unitText & ")", unitText)
+                Dim unitsPerBlister = GetUnitsPerBlister(row)
+                e.Value = If(isWholesale, "Box (" & Convert.ToString(row("Qty/Box")) & " " & unitText & ")", If(unitsPerBlister > 0, unitText & " / Blister (" & unitsPerBlister.ToString(CultureInfo.InvariantCulture) & " pcs)", unitText))
             Case "Strength"
                 e.Value = Convert.ToString(row("Dosage"))
             Case "Type"
@@ -2838,6 +2970,7 @@ Public Class Staff
         If suppressSelectionWarningRefresh Then Return
         If resultsGrid.SelectedRows.Count = 0 OrElse resultsGrid.CurrentRow Is Nothing OrElse resultsGrid.CurrentRow.IsNewRow Then
             currentProduct = Nothing
+            UpdateRetailPackSelector()
             RefreshSelectedProductInventoryWarnings()
             UpdatePrescriptionEntryAvailability()
             Return
@@ -2846,12 +2979,14 @@ Public Class Staff
         Dim rowIndex = resultsGrid.CurrentRow.Index
         If rowIndex < 0 OrElse rowIndex >= posFilteredRows.Count Then
             currentProduct = Nothing
+            UpdateRetailPackSelector()
             RefreshSelectedProductInventoryWarnings()
             UpdatePrescriptionEntryAvailability()
             Return
         End If
 
         currentProduct = posFilteredRows(rowIndex)
+        UpdateRetailPackSelector()
         RefreshSelectedProductInventoryWarnings()
         UpdatePrescriptionEntryAvailability()
     End Sub
@@ -2872,6 +3007,7 @@ Public Class Staff
                                        resultsGrid.ClearSelection()
                                        resultsGrid.CurrentCell = Nothing
                                        currentProduct = Nothing
+                                       UpdateRetailPackSelector()
                                        RefreshSelectedProductInventoryWarnings()
                                        UpdatePrescriptionEntryAvailability()
                                    End If
@@ -2991,8 +3127,8 @@ Public Class Staff
             Return
         End If
 
+        Dim physicalQuantity = quantity
         Try
-            Dim physicalQuantity = quantity
             If isWholesale Then
                 Dim quantityPerBox As Integer
                 If Not Integer.TryParse(Convert.ToString(currentProduct("Qty/Box")), quantityPerBox) OrElse quantityPerBox < 1 Then
@@ -3000,6 +3136,13 @@ Public Class Staff
                     Return
                 End If
                 physicalQuantity *= quantityPerBox
+            ElseIf retailUnitSelector IsNot Nothing AndAlso retailUnitSelector.Visible AndAlso retailUnitSelector.SelectedIndex = 1 Then
+                Dim unitsPerBlister = GetUnitsPerBlister(currentProduct)
+                If unitsPerBlister < 1 Then
+                    ThemedMessageBox.Show("The medicine has an invalid blister pack size and cannot be added.", "Inventory", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                    Return
+                End If
+                physicalQuantity *= unitsPerBlister
             End If
 
             Dim inventory = New ProductManager().GetStaffInventorySummary(Convert.ToInt32(currentProduct("ID")), ExpiryMonitorSettings.LoadNearExpiryDays())
@@ -3036,15 +3179,16 @@ Public Class Staff
                 .Dosage = currentProduct("Dosage").ToString(),
                 .Unit = If(isWholesale, "Box", currentProduct("Unit").ToString()),
                 .Price = price,
-                .Quantity = quantity,
+                .Quantity = If(isWholesale, quantity, physicalQuantity),
                 .IsRx = isRx
             })
         Else
-            cartItemToUpdate.Quantity += quantity
+            cartItemToUpdate.Quantity += If(isWholesale, quantity, physicalQuantity)
         End If
 
         RenderCart()
         currentProduct = Nothing
+        UpdateRetailPackSelector()
         resultsGrid.CurrentCell = Nothing
         resultsGrid.ClearSelection()
         qtyTextBox.Text = "0"
@@ -4588,7 +4732,7 @@ Public Class Staff
             orderSummaryPanel.Controls.Add(line)
         Next
 
-        cashTextBox.Text = "0.00"
+        cashTextBox.Clear()
         cashValue.Text = "P"
         customerTypeCombo.Enabled = Not checkoutModeIsWholesale
         customerNameTextBox.Text = If(checkoutModeIsWholesale, contactPersonTextBox.Text, "")
@@ -5142,7 +5286,7 @@ Public Class Staff
         If wholesalePaymentModeCombo IsNot Nothing Then wholesalePaymentModeCombo.SelectedItem = "Cash"
         If wholesalePaymentAccountNameBox IsNot Nothing Then wholesalePaymentAccountNameBox.Clear()
         If wholesalePaymentReferenceBox IsNot Nothing Then wholesalePaymentReferenceBox.Clear()
-        cashTextBox.Text = "0.00"
+        cashTextBox.Clear()
         checkoutView.Visible = False
         transactionView.Visible = True
         restockView.Visible = False
@@ -6180,3 +6324,7 @@ Public Class Staff
     End Sub
 
 End Class
+
+
+
+

@@ -1415,7 +1415,6 @@ Partial Class Staff
         cashTextBox.Name = "cashTextBox"
         cashTextBox.Size = New Size(285, 27)
         cashTextBox.TabIndex = 11
-        cashTextBox.Text = "0.00"
         cashTextBox.TextAlign = HorizontalAlignment.Right
         ' 
         ' backToPosButton

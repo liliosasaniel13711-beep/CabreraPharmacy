@@ -35,7 +35,8 @@ So PC #2 and PC #3 always find PC #1 even after a router reboot:
 ### 1.3 Create the Dedicated LAN MySQL Account
 1. Open **phpMyAdmin** (or MySQL CLI) on PC #1 as `root`.
 2. Open [`CabreraPharmacy/Migrations/LAN_Host_Setup.sql`](CabreraPharmacy/Migrations/LAN_Host_Setup.sql), change `'ChangeThisStrongLanPassword!'` to your chosen password, and execute it.
-3. Confirm the verification query at the bottom shows:
+3. Execute [`CabreraPharmacy/Migrations/V004_ExpiredInventoryDisposal.sql`](CabreraPharmacy/Migrations/V004_ExpiredInventoryDisposal.sql) and [`CabreraPharmacy/Migrations/V005_DisposalBoxQuantity.sql`](CabreraPharmacy/Migrations/V005_DisposalBoxQuantity.sql) as the MySQL administrator so disposal and box quantity reporting are available on every device.
+4. Confirm the verification query at the bottom shows:
    - `cabrera_pos` user created
    - Core tables using `ENGINE = InnoDB`
    - Migration `V001` present in `pharmacy_feature_migrations`

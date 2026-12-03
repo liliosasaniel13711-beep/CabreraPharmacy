@@ -469,6 +469,8 @@ Public Class SalesRepository
                               "c.category_name AS 'Category', " &
                               "p.unit_of_measure AS 'Unit', " &
                               "p.stock_quantity AS 'Stock Qty', " &
+                              "p.quantity_per_box AS 'Qty/Box', " &
+                              "CASE WHEN COALESCE(p.quantity_per_box, 0) > 0 THEN ROUND(p.stock_quantity / p.quantity_per_box, 2) ELSE 0 END AS 'Stock Qty (Boxes)', " &
                               "p.reorder_point AS 'Reorder Point', " &
                               "COALESCE(MIN(CASE WHEN b.quantity_remaining > 0 THEN b.batch_no END), p.CPR_number) AS 'Batch / CPR', " &
                               "MIN(CASE WHEN b.quantity_remaining > 0 THEN b.expiry_date END) AS 'Earliest Expiry', " &
@@ -484,7 +486,7 @@ Public Class SalesRepository
                               "INNER JOIN supplier s ON p.supplier_ID = s.supplier_ID " &
                               "LEFT JOIN inventory_batch b ON p.product_ID = b.product_ID " &
                               "WHERE p.is_active = 1 " &
-                              "GROUP BY p.product_ID, p.brand_name, p.generic_name, c.category_name, p.unit_of_measure, p.stock_quantity, p.reorder_point, p.CPR_number, s.company_name " &
+                              "GROUP BY p.product_ID, p.brand_name, p.generic_name, c.category_name, p.unit_of_measure, p.stock_quantity, p.quantity_per_box, p.reorder_point, p.CPR_number, s.company_name " &
                               "ORDER BY p.brand_name ASC"
                 Using cmd As New MySqlCommand(query, conn)
                     cmd.Parameters.AddWithValue("@nearDays", nearDays)
@@ -567,6 +569,48 @@ Public Class SalesRepository
             ThemedMessageBox.Show("Failed to load expired stock report: " & ex.Message, "Report Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
         Return dt
+    End Function
+
+    Public Function GetDisposedProductsReport() As DataTable
+        Dim dt As New DataTable()
+        Try
+            Using conn = GetConnection()
+                conn.Open()
+                Const query As String = "SELECT brand_name AS 'Brand Name', generic_name AS 'Generic Name', " &
+                                        "batch_no AS 'Batch No', quantity_disposed AS 'Quantity Disposed', unit AS 'Unit', " &
+                                        "quantity_per_box_snapshot AS 'Qty/Box', " &
+                                        "ROUND(quantity_disposed / NULLIF(quantity_per_box_snapshot, 0), 2) AS 'Disposed Qty (Boxes)', " &
+                                        "expiry_date AS 'Expiry Date', disposed_at AS 'Disposed At', disposed_by_name AS 'Disposed By' " &
+                                        "FROM inventory_disposals ORDER BY disposed_at DESC, disposal_id DESC"
+                Using cmd As New MySqlCommand(query, conn)
+                    Using da As New MySqlDataAdapter(cmd)
+                        da.Fill(dt)
+                    End Using
+                End Using
+            End Using
+        Catch ex As Exception
+            ThemedMessageBox.Show("Failed to load disposed products report: " & ex.Message, "Report Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+        Return dt
+    End Function
+
+    Public Function GetDisposalAuthorizedUsers() As List(Of String)
+        Dim users As New List(Of String)()
+        Using conn = GetConnection()
+            conn.Open()
+            Const query As String = "SELECT DISTINCT COALESCE(NULLIF(TRIM(full_name), ''), username) AS display_name " &
+                                    "FROM users WHERE is_active = 1 AND LOWER(TRIM(role)) IN ('admin', 'super admin') " &
+                                    "ORDER BY display_name"
+            Using cmd As New MySqlCommand(query, conn)
+                Using reader = cmd.ExecuteReader()
+                    While reader.Read()
+                        Dim displayName = Convert.ToString(reader("display_name"))
+                        If Not String.IsNullOrWhiteSpace(displayName) Then users.Add(displayName)
+                    End While
+                End Using
+            End Using
+        End Using
+        Return users
     End Function
 
     Public Function GetFinancialReport(Optional fromDate As DateTime? = Nothing, Optional throughDateExclusive As DateTime? = Nothing) As DataTable

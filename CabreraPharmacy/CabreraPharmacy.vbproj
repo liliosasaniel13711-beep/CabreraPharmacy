@@ -25,9 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Update="Staff.vb">
-      <SubType>Form</SubType>
-    </Compile>
+    <Compile Update="Staff.vb" />
     <Compile Update="Staff.Designer.vb">
       <DependentUpon>Staff.vb</DependentUpon>
       <DesignTime>True</DesignTime>

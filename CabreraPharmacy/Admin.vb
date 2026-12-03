@@ -444,6 +444,7 @@ Public Class Admin
     Private liveSyncBadge As Label
     Private activeReportRefreshAction As Action
     Private activeReportChangeMask As SyncChangeMask = SyncChangeMask.None
+    Private presentationShortcutPanel As Panel
 
     Private Sub Admin_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         Me.WindowState = FormWindowState.Maximized
@@ -464,6 +465,9 @@ Public Class Admin
         For index As Integer = 0 To navButtons.Length - 1
             navButtons(index).SetBounds(19, 171 + (index * 46), 130, 38)
         Next
+        presentationShortcutPanel = CreatePresentationShortcutPanel(Me)
+        sidebar.Controls.Add(presentationShortcutPanel)
+        PositionAdminSidebarControls()
         SidebarBranding.Apply(sidebar, logoBox, PharName, logoutadmin_button)
         contentPanels = New Dictionary(Of String, Panel) From {
             {"Dashboard", dashboardView},
@@ -697,6 +701,19 @@ Public Class Admin
     End Sub
 
 
+    Private Sub AdminSidebar_Resize(sender As Object, e As EventArgs) Handles sidebar.Resize
+        PositionAdminSidebarControls()
+    End Sub
+
+    Private Sub PositionAdminSidebarControls()
+        If sidebar Is Nothing Then Return
+        If presentationShortcutPanel IsNot Nothing Then PositionPresentationShortcutPanel(presentationShortcutPanel, sidebar)
+        If logoutadmin_button IsNot Nothing Then
+            logoutadmin_button.SetBounds(14, sidebar.ClientSize.Height - 56, Math.Max(100, sidebar.ClientSize.Width - 28), 40)
+            logoutadmin_button.Anchor = AnchorStyles.Bottom Or AnchorStyles.Left Or AnchorStyles.Right
+            logoutadmin_button.BringToFront()
+        End If
+    End Sub
     Private Sub logoutadmin_button_Click(sender As Object, e As EventArgs) Handles logoutadmin_button.Click
         If Not LogoutConfirmationDialog.Confirm(Me) Then Return
         Me.Close()
@@ -1343,6 +1360,7 @@ Public Class Admin
             Tuple.Create("Inventory Stock Report", "Complete list of products with current stock levels, batches, and expiry information."),
             Tuple.Create("Near Expiry Report", "Product batches approaching expiration that require priority FEFO dispensing."),
             Tuple.Create("Expired Stock Report", "Expired product batches requiring quarantine, return, or disposal."),
+            Tuple.Create("Disposed Products Report", "Audit trail of expired stock disposed from inventory."),
             Tuple.Create("Financial Report", "Revenue, discounts, recorded expenses, and net profit summary."),
             Tuple.Create("Expenses Report", "Recorded business expenses categorized by type and date range."),
             Tuple.Create("Employee Sales Report", "Sales performance by cashier for accountability and monitoring.")
@@ -1513,6 +1531,8 @@ Public Class Admin
                 AddHandler viewButton.Click, Sub(sender, e) ShowNearExpiryReport()
             Case "Expired Stock Report"
                 AddHandler viewButton.Click, Sub(sender, e) ShowExpiredStockReport()
+            Case "Disposed Products Report"
+                AddHandler viewButton.Click, Sub(sender, e) ShowDisposedProductsReport()
             Case "Financial Report"
                 AddHandler viewButton.Click, Sub(sender, e) ShowFinancialReport()
             Case "Expenses Report"
@@ -3337,7 +3357,7 @@ Public Class Admin
         }, product)
         AddProductDetailSection(content, "2. Inventory Information", {
             {"Total Stock", "Stock Quantity"}, {"Reorder Point", "Reorder Point"},
-            {"Unit of Measure", "Unit"}, {"Quantity per Box", "Qty/Box"}
+            {"Unit of Measure", "Unit"}, {"Quantity per Box", "Qty/Box"}, {"Units per Blister", "Units/Blister"}
         }, product)
 
         Dim batchSection As New Panel With {.Width = sectionWidth, .Height = 184, .BackColor = Color.White, .Margin = New Padding(0, 10, 0, 14)}
@@ -3356,6 +3376,8 @@ Public Class Admin
         }
         batchGrid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(235, 245, 239)
         batchGrid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Black
+        batchGrid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(235, 245, 239)
+        batchGrid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black
         batchGrid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(220, 240, 230)
         batchGrid.DefaultCellStyle.SelectionForeColor = Color.Black
         batchGrid.ColumnHeadersDefaultCellStyle.Font = New Font("Segoe UI", 9.0F, FontStyle.Bold)
@@ -3368,32 +3390,70 @@ Public Class Admin
         batchGrid.DataSource = batches
         If batchGrid.Columns.Contains("Batch ID") Then batchGrid.Columns("Batch ID").Visible = False
         If batchGrid.Columns.Contains("Expiry Date") Then batchGrid.Columns("Expiry Date").DefaultCellStyle.Format = "MMM dd, yyyy"
-        Dim removeColumn As New DataGridViewButtonColumn With {
-            .Name = "RemoveBatch",
+        Dim disposeColumn As New DataGridViewButtonColumn With {
+            .Name = "DisposeBatch",
             .HeaderText = "Action",
-            .Text = "Remove",
+            .Text = "Dispose",
             .UseColumnTextForButtonValue = True,
-            .Width = 82,
+            .Width = 88,
             .AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
             .FlatStyle = FlatStyle.Flat
         }
-        batchGrid.Columns.Add(removeColumn)
-        AddHandler batchGrid.CellFormatting,
+        batchGrid.Columns.Add(disposeColumn)
+        AddHandler batchGrid.CellPainting,
             Sub(sender, e)
-                If e.RowIndex < 0 OrElse e.ColumnIndex <> removeColumn.Index Then Return
+                If e.RowIndex < 0 OrElse e.ColumnIndex <> disposeColumn.Index Then Return
                 Dim rowView = TryCast(batchGrid.Rows(e.RowIndex).DataBoundItem, DataRowView)
                 Dim isExpired = rowView IsNot Nothing AndAlso Not rowView.Row.IsNull("Expiry Date") AndAlso Convert.ToDateTime(rowView.Row("Expiry Date")).Date <= Date.Today
-                e.Value = If(isExpired, "Retained", "—")
-                e.CellStyle.ForeColor = Color.Gray
-                e.CellStyle.BackColor = If(isExpired, Color.FromArgb(248, 248, 248), Color.White)
+                Dim hasStock = rowView IsNot Nothing AndAlso Not rowView.Row.IsNull("Remaining") AndAlso Convert.ToInt32(rowView.Row("Remaining")) > 0
+                e.PaintBackground(e.ClipBounds, True)
+                If isExpired AndAlso hasStock Then
+                    Dim buttonBounds = Rectangle.Inflate(e.CellBounds, -8, -5)
+                    Using buttonPath = GetRoundPath(buttonBounds, 6.0F),
+                          buttonBrush As New SolidBrush(Color.FromArgb(180, 45, 45)),
+                          buttonBorder As New Pen(Color.FromArgb(145, 32, 32), 1.0F)
+                        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias
+                        e.Graphics.FillPath(buttonBrush, buttonPath)
+                        e.Graphics.DrawPath(buttonBorder, buttonPath)
+                    End Using
+                    Using buttonFont As New Font("Segoe UI", 8.5F, FontStyle.Bold)
+                        TextRenderer.DrawText(e.Graphics, "Dispose", buttonFont, buttonBounds, Color.White,
+                                              TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine)
+                    End Using
+                Else
+                    Dim label = If(isExpired, "Disposed", "—")
+                    TextRenderer.DrawText(e.Graphics, label, batchGrid.DefaultCellStyle.Font, e.CellBounds, Color.Gray,
+                                          TextFormatFlags.HorizontalCenter Or TextFormatFlags.VerticalCenter Or TextFormatFlags.SingleLine)
+                End If
+                e.Handled = True
             End Sub
         AddHandler batchGrid.CellContentClick,
             Sub(sender, e)
-                If e.RowIndex < 0 OrElse e.ColumnIndex <> removeColumn.Index Then Return
+                If e.RowIndex < 0 OrElse e.ColumnIndex <> disposeColumn.Index Then Return
                 Dim rowView = TryCast(batchGrid.Rows(e.RowIndex).DataBoundItem, DataRowView)
                 If rowView Is Nothing OrElse Convert.ToDateTime(rowView.Row("Expiry Date")).Date > Date.Today Then Return
-                ThemedMessageBox.Show("Expired batches remain in inventory for historical tracking. No stock or batch record was changed.",
-                                "Batch retained", MessageBoxButtons.OK, MessageBoxIcon.Information)
+                Dim remaining = If(rowView.Row.IsNull("Remaining"), 0, Convert.ToInt32(rowView.Row("Remaining")))
+                If remaining <= 0 Then Return
+                Dim batchNo = Convert.ToString(rowView.Row("Batch No"))
+                Dim expiry = Convert.ToDateTime(rowView.Row("Expiry Date")).ToString("MMM dd, yyyy")
+                Dim quantityPerBox = If(product.Table.Columns.Contains("Qty/Box") AndAlso Not product.IsNull("Qty/Box"), Math.Max(1, Convert.ToInt32(product("Qty/Box"))), 1)
+                Dim boxEquivalent = CDec(remaining) / quantityPerBox
+                Dim confirmation = "Dispose " & remaining.ToString("N0") & " unit(s) (" & quantityPerBox.ToString("N0") & " per box; " & boxEquivalent.ToString("N2") & " box equivalent) from expired batch " & batchNo & " (expired " & expiry & ")? This removes the stock from inventory and records the disposal."
+                If ThemedMessageBox.Show(confirmation, "Confirm disposal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) <> DialogResult.Yes Then Return
+                Dim enteredPin = PromptForPin(details)
+                If enteredPin Is Nothing Then Return
+                Try
+                    If Not manager.VerifyUserPin(CurrentUserID, enteredPin) Then
+                        ThemedMessageBox.Show("The PIN is incorrect or no PIN is set for your account.", "PIN verification", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                        Return
+                    End If
+                    Dim disposedQuantity = manager.DisposeExpiredBatch(Convert.ToInt64(rowView.Row("Batch ID")))
+                    ThemedMessageBox.Show(disposedQuantity.ToString("N0") & " unit(s) disposed successfully.", "Stock disposed", MessageBoxButtons.OK, MessageBoxIcon.Information)
+                    details.Close()
+                    LoadInventoryData()
+                Catch ex As Exception
+                    ThemedMessageBox.Show("Could not dispose the expired batch. " & ex.Message, "Disposal failed", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                End Try
             End Sub
         batchSection.Controls.Add(batchGrid)
         content.Controls.Add(batchSection)
@@ -3409,6 +3469,33 @@ Public Class Admin
         activitySection.Controls.Add(activityText)
         content.Controls.Add(activitySection)
 
+        Dim blisterEligible = product.Table.Columns.Contains("Unit") AndAlso Not product.IsNull("Unit") AndAlso ProductManager.IsBlisterEligibleUnit(Convert.ToString(product("Unit")))
+        Dim unitsPerBlister = If(blisterEligible AndAlso product.Table.Columns.Contains("Units/Blister") AndAlso Not product.IsNull("Units/Blister"), Convert.ToInt32(product("Units/Blister")), 0)
+        Dim editBlisterButton As New Button With {
+            .Text = "Set Blister Pack",
+            .Visible = blisterEligible,
+            .Size = New Size(160, 34),
+            .BackColor = darkGreen,
+            .ForeColor = Color.White,
+            .FlatStyle = FlatStyle.Flat,
+            .Margin = New Padding(0, 2, 0, 15)
+        }
+        editBlisterButton.FlatAppearance.BorderSize = 0
+        editBlisterButton.Location = New Point(198, 14)
+        editBlisterButton.Anchor = AnchorStyles.Left Or AnchorStyles.Top
+        AddHandler editBlisterButton.Click,
+            Sub(sender, e)
+                Dim selectedUnits = PromptForBlisterPack(details, unitsPerBlister)
+                If Not selectedUnits.HasValue Then Return
+                Try
+                    manager.UpdateUnitsPerBlister(productId, selectedUnits.Value)
+                    details.Close()
+                    LoadInventoryData()
+                Catch ex As Exception
+                    ThemedMessageBox.Show("Could not save blister pack size. " & ex.Message, "Update failed", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                End Try
+            End Sub
+        footer.Controls.Add(editBlisterButton)
         Dim productActivityButton As New Button With {
             .Text = If(active, "Deactivate Product", "Reactivate Product"),
             .Enabled = True,
@@ -3459,6 +3546,44 @@ Public Class Admin
         details.ShowDialog(Me)
     End Sub
 
+    Private Function PromptForBlisterPack(owner As IWin32Window, currentValue As Integer) As Integer?
+        Using prompt As New Form With {
+            .Text = "Blister Pack Size",
+            .StartPosition = FormStartPosition.CenterParent,
+            .FormBorderStyle = FormBorderStyle.FixedDialog,
+            .ControlBox = False,
+            .ClientSize = New Size(380, 174),
+            .ShowInTaskbar = False,
+            .BackColor = Color.White,
+            .Font = New Font("Segoe UI", 9.0F)
+        }
+            prompt.Controls.Add(New Label With {
+                .Text = "Individual pieces in one blister (0 disables blister sales)",
+                .AutoSize = False,
+                .Location = New Point(20, 20),
+                .Size = New Size(340, 38),
+                .ForeColor = Color.FromArgb(55, 65, 60)
+            })
+            Dim unitsInput As New NumericUpDown With {
+                .Minimum = 0,
+                .Maximum = 10000,
+                .Value = Math.Max(0, Math.Min(10000, currentValue)),
+                .Location = New Point(20, 66),
+                .Size = New Size(340, 30),
+                .Font = New Font("Segoe UI", 10.0F)
+            }
+            prompt.Controls.Add(unitsInput)
+            Dim saveButton As New Button With {.Text = "Save", .DialogResult = DialogResult.OK, .Size = New Size(92, 34), .Location = New Point(170, 120), .BackColor = darkGreen, .ForeColor = Color.White, .FlatStyle = FlatStyle.Flat}
+            Dim cancelButton As New Button With {.Text = "Cancel", .DialogResult = DialogResult.Cancel, .Size = New Size(92, 34), .Location = New Point(268, 120), .FlatStyle = FlatStyle.Flat}
+            saveButton.FlatAppearance.BorderSize = 0
+            prompt.Controls.Add(saveButton)
+            prompt.Controls.Add(cancelButton)
+            prompt.AcceptButton = saveButton
+            prompt.CancelButton = cancelButton
+            If prompt.ShowDialog(owner) = DialogResult.OK Then Return CInt(unitsInput.Value)
+        End Using
+        Return Nothing
+    End Function
     Private Sub AddProductDetailSection(parent As FlowLayoutPanel, heading As String, fields As String(,), product As DataRow)
         Dim scrollbarSpace = If(parent.VerticalScroll.Visible, SystemInformation.VerticalScrollBarWidth, 0)
         Dim sectionWidth = Math.Max(540, parent.ClientSize.Width - parent.Padding.Horizontal - 4 + scrollbarSpace)
@@ -3479,6 +3604,11 @@ Public Class Admin
             If product.Table.Columns.Contains(columnName) AndAlso Not product.IsNull(columnName) Then value = Convert.ToString(product(columnName))
             If columnName = "Stock Quantity" AndAlso product.Table.Columns.Contains("Unit") AndAlso Not product.IsNull("Unit") Then value &= " " & Convert.ToString(product("Unit"))
             If columnName = "Qty/Box" AndAlso product.Table.Columns.Contains("Unit") AndAlso Not product.IsNull("Unit") Then value &= " " & Convert.ToString(product("Unit"))
+            If columnName = "Units/Blister" AndAlso Not ProductManager.IsBlisterEligibleUnit(If(product.Table.Columns.Contains("Unit") AndAlso Not product.IsNull("Unit"), Convert.ToString(product("Unit")), String.Empty)) Then
+                value = "Not Applicable"
+            ElseIf columnName = "Units/Blister" AndAlso value <> "—" Then
+                value &= " pcs"
+            End If
             If columnName = "Retail Price" OrElse columnName = "Wholesale Price" Then
                 Dim price As Decimal
                 If Decimal.TryParse(value, price) Then value = "₱" & price.ToString("N2")
@@ -5703,6 +5833,22 @@ Public Class Admin
             pdfFolderName:="expired_stock_report")
     End Sub
 
+    Private Sub ShowDisposedProductsReport()
+        ShowAdminDatasetReport(
+            reportTitle:="Disposed Products Report",
+            filterHeading:="Record filter",
+            filterOptions:={"All Disposals"},
+            dataLoader:=Function(selectedFilter) New SalesRepository().GetDisposedProductsReport(),
+            summaryFormatter:=Function(dt)
+                                  Dim totalUnits = dt.AsEnumerable().Sum(Function(r) If(r.IsNull("Quantity Disposed"), 0, Convert.ToInt32(r("Quantity Disposed"))))
+                                  Dim totalBoxes = dt.AsEnumerable().Sum(Function(r) If(r.IsNull("Disposed Qty (Boxes)"), 0D, Convert.ToDecimal(r("Disposed Qty (Boxes)"))))
+                                  Return "DISPOSAL RECORDS: " & dt.Rows.Count.ToString() & "   |   DISPOSED UNITS: " & totalUnits.ToString("N0") & "   |   BOX EQUIVALENT: " & totalBoxes.ToString("N2")
+                              End Function,
+            emptyHeading:="No disposal records found",
+            emptyMessage:="Disposed expired stock will appear here.",
+            pdfFolderName:="disposed_products_report")
+    End Sub
+
     Private Sub ShowAdminDatasetReport(reportTitle As String,
                                        filterHeading As String,
                                        filterOptions As String(),
@@ -5753,16 +5899,23 @@ Public Class Admin
 
         Dim filterPanel As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.White, .Padding = New Padding(14), .Margin = New Padding(0, 0, 12, 0)}
         AddHandler filterPanel.Resize, Sub(sender, e) ApplyRoundedRegion(filterPanel, 16)
-        filterPanel.Controls.Add(New Label With {.Text = "▼  " & filterHeading, .AutoSize = True, .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold), .ForeColor = darkGreen, .Location = New Point(14, 14)})
-        filterPanel.Controls.Add(New Label With {.Text = "Option", .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.Gray, .Location = New Point(14, 60)})
-        Dim filterCombo As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Font = New Font("Segoe UI", 9.5F), .Location = New Point(14, 82), .Width = 220}
-        filterCombo.Items.AddRange(filterOptions.Cast(Of Object)().ToArray())
-        If Not String.IsNullOrWhiteSpace(initialFilter) AndAlso filterCombo.Items.Contains(initialFilter) Then
-            filterCombo.SelectedItem = initialFilter
+        Dim filterCombo As ComboBox = Nothing
+        Dim disposedFilters As DisposedProductFilterPanel = Nothing
+        If String.Equals(reportTitle, "Disposed Products Report", StringComparison.OrdinalIgnoreCase) Then
+            disposedFilters = New DisposedProductFilterPanel(darkGreen, Color.FromArgb(235, 246, 240)) With {.Dock = DockStyle.Fill}
+            filterPanel.Controls.Add(disposedFilters)
         Else
-            filterCombo.SelectedIndex = 0
+            filterPanel.Controls.Add(New Label With {.Text = "▼  " & filterHeading, .AutoSize = True, .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold), .ForeColor = darkGreen, .Location = New Point(14, 14)})
+            filterPanel.Controls.Add(New Label With {.Text = "Option", .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.Gray, .Location = New Point(14, 60)})
+            filterCombo = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Font = New Font("Segoe UI", 9.5F), .Location = New Point(14, 82), .Width = 220}
+            filterCombo.Items.AddRange(filterOptions.Cast(Of Object)().ToArray())
+            If Not String.IsNullOrWhiteSpace(initialFilter) AndAlso filterCombo.Items.Contains(initialFilter) Then
+                filterCombo.SelectedItem = initialFilter
+            Else
+                filterCombo.SelectedIndex = 0
+            End If
+            filterPanel.Controls.Add(filterCombo)
         End If
-        filterPanel.Controls.Add(filterCombo)
 
         Dim reportPanel As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.White, .Padding = New Padding(8), .Margin = New Padding(0)}
         AddHandler reportPanel.Resize, Sub(sender, e) ApplyRoundedRegion(reportPanel, 16)
@@ -5774,8 +5927,12 @@ Public Class Admin
 
         Dim refreshData As Action =
             Sub()
-                Dim selected = If(filterCombo.SelectedItem IsNot Nothing, Convert.ToString(filterCombo.SelectedItem), filterOptions(0))
+                Dim selected = If(filterCombo IsNot Nothing AndAlso filterCombo.SelectedItem IsNot Nothing, Convert.ToString(filterCombo.SelectedItem), filterOptions(0))
                 Dim dt = dataLoader(selected)
+                If disposedFilters IsNot Nothing Then
+                    disposedFilters.SetReportData(dt, New SalesRepository().GetDisposalAuthorizedUsers())
+                    dt = disposedFilters.ApplyFilters(dt)
+                End If
                 grid.DataSource = dt
                 UpdateReportEmptyState(grid, emptyState)
                 If grid.Columns.Contains("Expiry Date") Then grid.Columns("Expiry Date").DefaultCellStyle.Format = "MM/dd/yyyy"
@@ -5783,7 +5940,8 @@ Public Class Admin
                 totalLabel.Text = summaryFormatter(dt)
             End Sub
 
-        AddHandler filterCombo.SelectedIndexChanged, Sub(s, e) refreshData()
+        If filterCombo IsNot Nothing Then AddHandler filterCombo.SelectedIndexChanged, Sub(s, e) refreshData()
+        If disposedFilters IsNot Nothing Then AddHandler disposedFilters.FilterChanged, Sub(s, e) refreshData()
 
         body.Controls.Add(filterPanel, 0, 0)
         body.Controls.Add(reportPanel, 1, 0)
@@ -6004,6 +6162,10 @@ Public Class Admin
                                                                         If col.DataType Is GetType(DateTime) Then
                                                                             Return Convert.ToDateTime(row(col)).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture)
                                                                         ElseIf col.DataType Is GetType(Decimal) Then
+                                                                            If String.Equals(col.ColumnName, "Stock Qty (Boxes)", StringComparison.OrdinalIgnoreCase) OrElse
+                                                                               String.Equals(col.ColumnName, "Disposed Qty (Boxes)", StringComparison.OrdinalIgnoreCase) Then
+                                                                                Return Convert.ToDecimal(row(col)).ToString("N2", CultureInfo.InvariantCulture)
+                                                                            End If
                                                                             Return "PHP " & Convert.ToDecimal(row(col)).ToString("N2", CultureInfo.InvariantCulture)
                                                                         End If
                                                                         Return Convert.ToString(row(col), CultureInfo.CurrentCulture)
@@ -6109,6 +6271,7 @@ Public Class Admin
             Dim txtUnit = makeInput("e.g., Tablet, Capsule, Bottle")
             Dim txtMfg = makeInput("e.g., Unilab")
             Dim numQtyBox As New NumericUpDown With {.Minimum = 1, .Maximum = 10000, .Value = 100, .BackColor = Color.FromArgb(243, 246, 244), .Font = New Font("Segoe UI", 9.5F)}
+            Dim numUnitsPerBlister As New NumericUpDown With {.Minimum = 0, .Maximum = 10000, .Value = 0, .BackColor = Color.FromArgb(243, 246, 244), .Font = New Font("Segoe UI", 9.5F)}
             Dim numReorder As New NumericUpDown With {.Minimum = 0, .Maximum = 10000, .Value = 25, .BackColor = Color.FromArgb(243, 246, 244), .Font = New Font("Segoe UI", 9.5F)}
             Dim numRetail As New NumericUpDown With {.DecimalPlaces = 2, .Minimum = 0.01D, .Maximum = 100000, .Value = 10D, .BackColor = Color.FromArgb(243, 246, 244), .Font = New Font("Segoe UI", 9.5F)}
             Dim numWholesale As New NumericUpDown With {.DecimalPlaces = 2, .Minimum = 0.01D, .Maximum = 1000000, .Value = 900D, .BackColor = Color.FromArgb(243, 246, 244), .Font = New Font("Segoe UI", 9.5F)}
@@ -6131,12 +6294,22 @@ Public Class Admin
             addField(productSection, "Manufacturer *", txtMfg, 4, 0, 1)
             addField(productSection, "CPR Number *", txtCpr, 4, 1, 1)
 
-            Dim stockPriceSection = makeSection("Placement, Packaging & Pricing", 3)
+            Dim stockPriceSection = makeSection("Placement, Packaging & Pricing", 4)
             addField(stockPriceSection, "Item Placement *", txtPlacement, 1, 0, 2)
             addField(stockPriceSection, "Qty per Box *", numQtyBox, 2, 0, 1)
-            addField(stockPriceSection, "Reorder Point *", numReorder, 2, 1, 1)
-            addField(stockPriceSection, "Retail Price (₱) *", numRetail, 3, 0, 1)
-            addField(stockPriceSection, "Wholesale / Box (₱) *", numWholesale, 3, 1, 1)
+            addField(stockPriceSection, "Units per Blister (0 = N/A)", numUnitsPerBlister, 2, 1, 1)
+            Dim blisterField = stockPriceSection.GetControlFromPosition(1, 2)
+            Dim updateBlisterFieldVisibility As Action =
+                Sub()
+                    Dim isApplicable = ProductManager.IsBlisterEligibleUnit(txtUnit.Text)
+                    If Not isApplicable Then numUnitsPerBlister.Value = 0
+                    If blisterField IsNot Nothing Then blisterField.Visible = isApplicable
+                End Sub
+            AddHandler txtUnit.TextChanged, Sub(s, e) updateBlisterFieldVisibility()
+            updateBlisterFieldVisibility()
+            addField(stockPriceSection, "Reorder Point *", numReorder, 3, 0, 1)
+            addField(stockPriceSection, "Retail Price / Piece (₱) *", numRetail, 4, 0, 1)
+            addField(stockPriceSection, "Wholesale / Box (₱) *", numWholesale, 4, 1, 1)
 
             Dim content As New TableLayoutPanel With {.Dock = DockStyle.Top, .AutoSize = True, .AutoSizeMode = AutoSizeMode.GrowAndShrink, .ColumnCount = 1, .BackColor = Color.White}
             content.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
@@ -6294,7 +6467,7 @@ Public Class Admin
                             txtDosage.Text.Trim(),
                             txtUnit.Text.Trim(),
                             txtMfg.Text.Trim(),
-                            txtPlacement.Text.Trim())
+                            txtPlacement.Text.Trim(), CInt(numUnitsPerBlister.Value))
                         modal.DialogResult = DialogResult.OK
                         modal.Close()
                     Catch ex As MySqlException When ex.Number = 1062
@@ -6454,3 +6627,9 @@ Public Class Admin
     End Sub
 
 End Class
+
+
+
+
+
+

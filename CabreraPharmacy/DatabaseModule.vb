@@ -105,8 +105,11 @@ Module DatabaseModule
 
             ' Fast path for multi-device LAN startups: if the shared database already has
             ' the core schema and at least one user, skip DDL completely to avoid metadata
-            ' locks across devices and allow least-privilege LAN MySQL accounts.
+            ' locks across devices and allow least-privilege LAN MySQL accounts. The disposal
+            ' ledger is the one additive table checked here; only create it when it is missing.
             If IsCoreSchemaReady(connection) Then
+                EnsureProductCategoryStorageAndDiscountColumns(connection)
+                EnsureInventoryDisposalsTable(connection, False)
                 Return
             End If
 
@@ -119,6 +122,7 @@ Module DatabaseModule
 
                 ' Re-check after acquiring lock in case another device finished initialization first.
                 If IsCoreSchemaReady(connection) Then
+                    EnsureInventoryDisposalsTable(connection, False)
                     Return
                 End If
 
@@ -140,12 +144,34 @@ Module DatabaseModule
         End Using
     End Sub
 
+    Public Sub EnsureInventoryDisposalsTable(connection As MySqlConnection, Optional failIfUnauthorized As Boolean = True)
+        If connection Is Nothing Then Throw New ArgumentNullException(NameOf(connection))
+        Const createTable As String = "CREATE TABLE IF NOT EXISTS inventory_disposals (disposal_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, batch_id BIGINT NOT NULL, product_id INT NOT NULL, brand_name VARCHAR(150) NOT NULL, generic_name VARCHAR(150) NOT NULL, batch_no VARCHAR(80) NOT NULL, quantity_disposed INT NOT NULL, quantity_per_box_snapshot INT NOT NULL DEFAULT 1, unit VARCHAR(50) NOT NULL, expiry_date DATE NOT NULL, disposed_by_user_id INT NOT NULL, disposed_by_name VARCHAR(100) NOT NULL, disposed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_inventory_disposals_date (disposed_at), INDEX idx_inventory_disposals_product (product_id), UNIQUE KEY uq_inventory_disposals_batch (batch_id)) ENGINE=InnoDB"
+        Try
+            If Not TableExists(connection, "inventory_disposals") Then
+                Using command As New MySqlCommand(createTable, connection)
+                    command.ExecuteNonQuery()
+                End Using
+            ElseIf Not ColumnExists(connection, "inventory_disposals", "quantity_per_box_snapshot") Then
+                Using command As New MySqlCommand("ALTER TABLE inventory_disposals ADD COLUMN quantity_per_box_snapshot INT NOT NULL DEFAULT 1 AFTER quantity_disposed", connection)
+                    command.ExecuteNonQuery()
+                End Using
+            End If
+        Catch ex As MySqlException When ex.Number = 1060
+            ' Another device added the snapshot column after this connection checked the schema.
+        Catch ex As MySqlException When ex.Number = 1142 AndAlso Not failIfUnauthorized
+            ' Least-privilege LAN accounts cannot create tables. The host administrator can
+            ' apply the disposal table/box quantity migrations once for the shared database.
+        Catch ex As MySqlException When ex.Number = 1142
+            Throw New InvalidOperationException("The disposal ledger schema is missing a required table or box quantity field, and this database account cannot update it. Run Migrations/V004_ExpiredInventoryDisposal.sql and Migrations/V005_DisposalBoxQuantity.sql on the database as an administrator, then retry.", ex)
+        End Try
+    End Sub
+
     Private Sub RunSchemaInitialization(connection As MySqlConnection)
         RenameProductBatchesTableIfNeeded(connection)
-        DropProductCategoryColumnIfExists(connection, "discount_eligible")
         DropProductCategoryColumnIfExists(connection, "tax_percentage")
-        DropProductCategoryColumnIfExists(connection, "storage_condition")
         DropProductCategoryColumnIfExists(connection, "category_type")
+        EnsureProductCategoryStorageAndDiscountColumns(connection)
 
         Const createTable = "CREATE TABLE IF NOT EXISTS users (user_id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, full_name VARCHAR(100) NOT NULL, role VARCHAR(20) NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE)"
 
@@ -161,6 +187,10 @@ Module DatabaseModule
 
         Const createSalesTable = "CREATE TABLE IF NOT EXISTS pharmacy_sales (sale_id BIGINT AUTO_INCREMENT PRIMARY KEY, sale_mode VARCHAR(12) NOT NULL, cashier_user_id INT NOT NULL, customer_type VARCHAR(30) NOT NULL, customer_name VARCHAR(100) NULL, customer_id_number VARCHAR(50) NULL, subtotal DECIMAL(12,2) NOT NULL, discount_amount DECIMAL(12,2) NOT NULL, total_amount DECIMAL(12,2) NOT NULL, amount_received DECIMAL(12,2) NOT NULL, change_amount DECIMAL(12,2) NOT NULL, prescription_no VARCHAR(50) NULL, prescribing_practioner VARCHAR(100) NULL, prc_liscense VARCHAR(50) NULL, prescription_date DATE NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_pharmacy_sales_date (created_at), INDEX idx_pharmacy_sales_mode (sale_mode), INDEX idx_pharmacy_sales_cashier (cashier_user_id, created_at)) ENGINE=InnoDB"
         Using command As New MySqlCommand(createSalesTable, connection)
+            command.ExecuteNonQuery()
+        End Using
+        Const createDisposalsTable = "CREATE TABLE IF NOT EXISTS inventory_disposals (disposal_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, batch_id BIGINT NOT NULL, product_id INT NOT NULL, brand_name VARCHAR(150) NOT NULL, generic_name VARCHAR(150) NOT NULL, batch_no VARCHAR(80) NOT NULL, quantity_disposed INT NOT NULL, quantity_per_box_snapshot INT NOT NULL DEFAULT 1, unit VARCHAR(50) NOT NULL, expiry_date DATE NOT NULL, disposed_by_user_id INT NOT NULL, disposed_by_name VARCHAR(100) NOT NULL, disposed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_inventory_disposals_date (disposed_at), INDEX idx_inventory_disposals_product (product_id), UNIQUE KEY uq_inventory_disposals_batch (batch_id)) ENGINE=InnoDB"
+        Using command As New MySqlCommand(createDisposalsTable, connection)
             command.ExecuteNonQuery()
         End Using
         AddPharmacySalesColumnIfMissing(connection, "purchase_order_no", "VARCHAR(40) NULL")
@@ -372,6 +402,37 @@ Module DatabaseModule
         Using alterCommand As New MySqlCommand("ALTER TABLE product_category DROP COLUMN " & columnName, connection)
             alterCommand.ExecuteNonQuery()
         End Using
+    End Sub
+
+    Private Sub EnsureProductCategoryStorageAndDiscountColumns(connection As MySqlConnection)
+        If Not TableExists(connection, "product_category") Then Return
+
+        Try
+            If Not ColumnExists(connection, "product_category", "storage_condition") Then
+                Using command As New MySqlCommand("ALTER TABLE product_category ADD COLUMN storage_condition VARCHAR(100) NOT NULL DEFAULT 'Room Temperature' AFTER category_desc", connection)
+                    command.ExecuteNonQuery()
+                End Using
+            End If
+
+            If Not ColumnExists(connection, "product_category", "discount_eligible") Then
+                Using command As New MySqlCommand("ALTER TABLE product_category ADD COLUMN discount_eligible TINYINT(1) NOT NULL DEFAULT 1 AFTER storage_condition", connection)
+                    command.ExecuteNonQuery()
+                End Using
+            End If
+
+            Using command As New MySqlCommand("UPDATE product_category SET storage_condition = 'Cool & Dry Place (15-25°C)', discount_eligible = 1 WHERE category_ID IN (1, 2, 4, 5)", connection)
+                command.ExecuteNonQuery()
+            End Using
+            Using command As New MySqlCommand("UPDATE product_category SET storage_condition = 'Room Temperature (Below 30°C)', discount_eligible = 1 WHERE category_ID IN (3, 6)", connection)
+                command.ExecuteNonQuery()
+            End Using
+            Using command As New MySqlCommand("UPDATE product_category SET storage_condition = 'Dry & Clean Area', discount_eligible = 0 WHERE category_ID = 7 OR parent_category_id = 7", connection)
+                command.ExecuteNonQuery()
+            End Using
+        Catch ex As MySqlException When ex.Number = 1060 OrElse ex.Number = 1142
+            ' Another client may have added the columns, or a least-privilege DB
+            ' account may not have ALTER permission. Manual migration remains available.
+        End Try
     End Sub
 
     Private Sub RenameProductBatchesTableIfNeeded(connection As MySqlConnection)

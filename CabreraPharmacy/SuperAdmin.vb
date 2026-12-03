@@ -312,6 +312,7 @@ Public Class SuperAdmin
     Private btnInventory As Button
     Private btnPriceManager As Button
     Private superAdminNavButtons As Button()
+    Private presentationShortcutPanel As Panel
     Private embeddedAdminHost As Panel
     Private embeddedAdminForm As Admin
     Private embeddedStaffHost As Panel
@@ -443,6 +444,46 @@ Public Class SuperAdmin
         AddHandler btnInventory.Click, Sub(s, e) OpenEmbeddedAdminView("Inventory")
         AddHandler btnPriceManager.Click, Sub(s, e) OpenEmbeddedAdminView("Price Manager")
 
+        presentationShortcutPanel = New Panel With {
+            .Name = "presentationShortcutPanel",
+            .BackColor = Color.FromArgb(20, 100, 60),
+            .Size = New Size(140, 112),
+            .Anchor = AnchorStyles.Bottom Or AnchorStyles.Left Or AnchorStyles.Right
+        }
+        Dim shortcutTitle As New Label With {
+            .Text = "PRESENTATION MODE",
+            .ForeColor = Color.FromArgb(210, 235, 220),
+            .Font = New Font("Segoe UI", 7.0F, FontStyle.Bold),
+            .TextAlign = ContentAlignment.MiddleLeft,
+            .Location = New Point(4, 0),
+            .Size = New Size(132, 18)
+        }
+        presentationShortcutPanel.Controls.Add(shortcutTitle)
+
+        Dim shortcutRoles As String() = {"Super Admin", "Admin", "Staff"}
+        For index As Integer = 0 To shortcutRoles.Length - 1
+            Dim roleName = shortcutRoles(index)
+            Dim shortcut As New Button With {
+                .Name = "presentationRole" & roleName.Replace(" ", String.Empty),
+                .Text = "↪  " & roleName,
+                .Tag = roleName,
+                .Location = New Point(0, 19 + index * 30),
+                .Size = New Size(140, 27),
+                .BackColor = Color.FromArgb(24, 116, 68),
+                .ForeColor = Color.White,
+                .Font = New Font("Segoe UI", 8.0F, FontStyle.Bold),
+                .TextAlign = ContentAlignment.MiddleLeft,
+                .Padding = New Padding(8, 0, 0, 0),
+                .FlatStyle = FlatStyle.Flat,
+                .UseVisualStyleBackColor = False,
+                .Cursor = Cursors.Hand
+            }
+            shortcut.FlatAppearance.BorderSize = 0
+            shortcut.FlatAppearance.MouseOverBackColor = Color.FromArgb(32, 132, 78)
+            AddHandler shortcut.Click, Sub(sender, e) OpenPresentationRole(Me, CStr(DirectCast(sender, Button).Tag))
+            presentationShortcutPanel.Controls.Add(shortcut)
+        Next
+        sideBarSuperAdmin.Controls.Add(presentationShortcutPanel)
         superAdminNavButtons = {
             btnDashboard,
             btnTransaction,
@@ -739,6 +780,10 @@ Public Class SuperAdmin
             button.FlatAppearance.MouseDownBackColor = button.BackColor
             navTop += 44
         Next
+        If presentationShortcutPanel IsNot Nothing Then
+            presentationShortcutPanel.SetBounds(14, sideBarSuperAdmin.ClientSize.Height - 176, sideBarSuperAdmin.ClientSize.Width - 28, 112)
+            presentationShortcutPanel.BringToFront()
+        End If
         btnLogin.SetBounds(14, sideBarSuperAdmin.ClientSize.Height - 56, sideBarSuperAdmin.ClientSize.Width - 28, 40)
         btnLogin.Anchor = AnchorStyles.Bottom Or AnchorStyles.Left Or AnchorStyles.Right
         btnLogin.BackColor = green
@@ -1856,6 +1901,7 @@ Public Class SuperAdmin
             Tuple.Create("Inventory Stock Report", "Complete list of products with current stock levels, batches, and expiry information."),
             Tuple.Create("Near Expiry Report", "Product batches approaching expiration that require priority FEFO dispensing."),
             Tuple.Create("Expired Stock Report", "Expired product batches requiring quarantine, return, or disposal."),
+            Tuple.Create("Disposed Products Report", "Audit trail of expired stock disposed from inventory."),
             Tuple.Create("Financial Report", "Revenue, discounts, recorded expenses, and net profit summary."),
             Tuple.Create("Expenses Report", "Recorded business expenses categorized by type and date range."),
             Tuple.Create("Employee Sales Report", "Sales performance by cashier for accountability and monitoring.")
@@ -1965,6 +2011,8 @@ Public Class SuperAdmin
                 AddHandler viewButton.Click, Sub(s, e) wholesaleViewReport_Click(viewButton, EventArgs.Empty)
             Case "Expired Stock Report"
                 AddHandler viewButton.Click, Sub(s, e) SuperAdminExpiredReport_Click(viewButton, EventArgs.Empty)
+            Case "Disposed Products Report"
+                AddHandler viewButton.Click, Sub(s, e) SuperAdminDisposedReport_Click(viewButton, EventArgs.Empty)
             Case "Financial Report"
                 AddHandler viewButton.Click, Sub(s, e) financialViewReport_Click(viewButton, EventArgs.Empty)
             Case "Expenses Report"
@@ -2481,6 +2529,22 @@ Public Class SuperAdmin
             "expired_stock_report")
     End Sub
 
+    Private Sub SuperAdminDisposedReport_Click(sender As Object, e As EventArgs)
+        ShowSuperAdminDatasetReport(
+            "Disposed Products Report",
+            "Record filter",
+            {"All Disposals"},
+            Function(opt) New SalesRepository().GetDisposedProductsReport(),
+            Function(dt)
+                Dim totalUnits = dt.AsEnumerable().Sum(Function(r) If(r.IsNull("Quantity Disposed"), 0, Convert.ToInt32(r("Quantity Disposed"))))
+                Dim totalBoxes = dt.AsEnumerable().Sum(Function(r) If(r.IsNull("Disposed Qty (Boxes)"), 0D, Convert.ToDecimal(r("Disposed Qty (Boxes)"))))
+                Return "DISPOSAL RECORDS: " & dt.Rows.Count.ToString() & "   |   DISPOSED UNITS: " & totalUnits.ToString("N0") & "   |   BOX EQUIVALENT: " & totalBoxes.ToString("N2")
+            End Function,
+            "No disposal records found",
+            "Disposed expired stock will appear here.",
+            "disposed_products_report")
+    End Sub
+
     Private Sub financialViewReport_Click(sender As Object, e As EventArgs) Handles financialViewReport.Click
         ShowSuperAdminPeriodReport(
             "Financial Report",
@@ -2631,16 +2695,23 @@ Public Class SuperAdmin
 
         Dim filterPanel As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.White, .Padding = New Padding(14), .Margin = New Padding(0, 0, 12, 0)}
         AddHandler filterPanel.Resize, Sub(s, e) ApplyDashboardRoundedCorners(filterPanel, 16)
-        filterPanel.Controls.Add(New Label With {.Text = "▼  " & filterHeading, .AutoSize = True, .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold), .ForeColor = darkGreenColor, .Location = New Point(14, 14)})
-        filterPanel.Controls.Add(New Label With {.Text = "Option", .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.Gray, .Location = New Point(14, 60)})
-        Dim filterCombo As New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Font = New Font("Segoe UI", 9.5F), .Location = New Point(14, 82), .Width = 220}
-        filterCombo.Items.AddRange(filterOptions.Cast(Of Object)().ToArray())
-        If Not String.IsNullOrWhiteSpace(initialFilter) AndAlso filterCombo.Items.Contains(initialFilter) Then
-            filterCombo.SelectedItem = initialFilter
+        Dim filterCombo As ComboBox = Nothing
+        Dim disposedFilters As DisposedProductFilterPanel = Nothing
+        If String.Equals(reportTitle, "Disposed Products Report", StringComparison.OrdinalIgnoreCase) Then
+            disposedFilters = New DisposedProductFilterPanel(darkGreenColor, Color.FromArgb(235, 246, 240)) With {.Dock = DockStyle.Fill}
+            filterPanel.Controls.Add(disposedFilters)
         Else
-            filterCombo.SelectedIndex = 0
+            filterPanel.Controls.Add(New Label With {.Text = "▼  " & filterHeading, .AutoSize = True, .Font = New Font("Segoe UI", 10.0F, FontStyle.Bold), .ForeColor = darkGreenColor, .Location = New Point(14, 14)})
+            filterPanel.Controls.Add(New Label With {.Text = "Option", .AutoSize = True, .Font = New Font("Segoe UI", 8.5F), .ForeColor = Color.Gray, .Location = New Point(14, 60)})
+            filterCombo = New ComboBox With {.DropDownStyle = ComboBoxStyle.DropDownList, .Font = New Font("Segoe UI", 9.5F), .Location = New Point(14, 82), .Width = 220}
+            filterCombo.Items.AddRange(filterOptions.Cast(Of Object)().ToArray())
+            If Not String.IsNullOrWhiteSpace(initialFilter) AndAlso filterCombo.Items.Contains(initialFilter) Then
+                filterCombo.SelectedItem = initialFilter
+            Else
+                filterCombo.SelectedIndex = 0
+            End If
+            filterPanel.Controls.Add(filterCombo)
         End If
-        filterPanel.Controls.Add(filterCombo)
 
         Dim reportPanel As New Panel With {.Dock = DockStyle.Fill, .BackColor = Color.White, .Padding = New Padding(8)}
         AddHandler reportPanel.Resize, Sub(s, e) ApplyDashboardRoundedCorners(reportPanel, 16)
@@ -2651,7 +2722,12 @@ Public Class SuperAdmin
         Dim emptyState = CreateSuperAdminEmptyState(grid, emptyHeading, emptyMessage)
 
         Dim reload As Action = Sub()
-                                   Dim dt = dataLoader(Convert.ToString(filterCombo.SelectedItem))
+                                   Dim selected = If(filterCombo IsNot Nothing AndAlso filterCombo.SelectedItem IsNot Nothing, Convert.ToString(filterCombo.SelectedItem), filterOptions(0))
+                                   Dim dt = dataLoader(selected)
+                                   If disposedFilters IsNot Nothing Then
+                                       disposedFilters.SetReportData(dt, New SalesRepository().GetDisposalAuthorizedUsers())
+                                       dt = disposedFilters.ApplyFilters(dt)
+                                   End If
                                    grid.DataSource = dt
                                    emptyState.Visible = (grid.Rows.Count = 0)
                                    If emptyState.Visible Then emptyState.BringToFront()
@@ -2659,7 +2735,8 @@ Public Class SuperAdmin
                                    If grid.Columns.Contains("Earliest Expiry") Then grid.Columns("Earliest Expiry").DefaultCellStyle.Format = "MM/dd/yyyy"
                                    totalLabel.Text = summaryFormatter(dt)
                                End Sub
-        AddHandler filterCombo.SelectedIndexChanged, Sub(s, e) reload()
+        If filterCombo IsNot Nothing Then AddHandler filterCombo.SelectedIndexChanged, Sub(s, e) reload()
+        If disposedFilters IsNot Nothing Then AddHandler disposedFilters.FilterChanged, Sub(s, e) reload()
 
         body.Controls.Add(filterPanel, 0, 0)
         body.Controls.Add(reportPanel, 1, 0)
@@ -3446,6 +3523,10 @@ Public Class SuperAdmin
                                                                         If col.DataType Is GetType(DateTime) Then
                                                                             Return Convert.ToDateTime(row(col)).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture)
                                                                         ElseIf col.DataType Is GetType(Decimal) Then
+                                                                            If String.Equals(col.ColumnName, "Stock Qty (Boxes)", StringComparison.OrdinalIgnoreCase) OrElse
+                                                                               String.Equals(col.ColumnName, "Disposed Qty (Boxes)", StringComparison.OrdinalIgnoreCase) Then
+                                                                                Return Convert.ToDecimal(row(col)).ToString("N2", CultureInfo.InvariantCulture)
+                                                                            End If
                                                                             Return "PHP " & Convert.ToDecimal(row(col)).ToString("N2", CultureInfo.InvariantCulture)
                                                                         End If
                                                                         Return Convert.ToString(row(col), CultureInfo.CurrentCulture)
@@ -5816,3 +5897,5 @@ Public Class SuperAdmin
 
     End Sub
 End Class
+
+
